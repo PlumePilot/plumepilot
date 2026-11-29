@@ -66,6 +66,25 @@ for (const locale of ["it", "en"]) {
   assert.equal(fields.whatsNewDialogTitle.textContent, language.text(release.title));
   assert.equal(fields.whatsNewItems.items.length, release.items.length);
 }
+const floating = read("floating-menu.js");
+const floatingScripts = manifest.content_scripts.find(({ js }) => js.includes("floating-menu.js")).js;
+assert.ok(floatingScripts.indexOf("whats-new.js") < floatingScripts.indexOf("floating-menu.js"));
+const floatingRender = floating.slice(floating.indexOf("  function renderFloatingWhatsNew("), floating.indexOf("  function applyMenuLanguage("));
+const newsContainer = { replaceChildren(...items) { this.items = items; } };
+context.newsContainer = newsContainer;
+context.document.createElement = () => ({ textContent: "", append(...children) { this.children = children; } });
+vm.runInContext(floatingRender, context);
+for (const locale of ["it", "en"]) {
+  language.set(locale);
+  vm.runInContext("renderFloatingWhatsNew(newsContainer)", context);
+  assert.equal(newsContainer.items[0].textContent, `${language.text(release.title)} · ${release.version}`);
+  assert.equal(newsContainer.items[1].textContent, language.text(release.summary));
+  assert.equal(newsContainer.items.length, release.items.length + 2);
+  release.items.forEach((item, i) => {
+    assert.equal(newsContainer.items[i + 2].children[0].textContent, language.text(item.title));
+    assert.equal(newsContainer.items[i + 2].children[1].textContent, language.text(item.text));
+  });
+}
 assert.notEqual(language.text(release.summary), release.summary);
 for (const { title, text } of release.items) {
   assert.notEqual(language.text(title), title);

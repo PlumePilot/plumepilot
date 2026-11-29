@@ -3771,6 +3771,13 @@
           line-height: 1.4;
         }
         .project-info[hidden] { display: none; }
+        .project-info > p { margin: 0; }
+        .project-news { margin-top: 8px; border-top: 1px solid var(--sw-divider); padding-top: 8px; }
+        .project-news summary { cursor: pointer; color: var(--sw-heading); font-weight: 700; }
+        .project-news summary:focus-visible { outline: 2px solid var(--sw-accent); outline-offset: 2px; }
+        .project-news h3, .project-news h4 { font-size: inherit; color: var(--sw-heading); margin: 10px 0 4px; }
+        .project-news p { margin: 0 0 8px; }
+
         :host([data-menu-size="medium"]) .project-links,
         :host([data-menu-size="medium"]) .project-info { font-size: 11px; }
         :host([data-menu-size="large"]) .project-links,
@@ -4121,7 +4128,9 @@
               <a class="project-link" href="__PP_REVIEW_URL__" target="_blank" rel="noopener noreferrer">Vota</a>
               <a class="project-link" href="__PP_DONATE_URL__" target="_blank" rel="noopener noreferrer">Dona</a>
             </div>
-            <p id="plumepilot-project-info" class="project-info" data-role="project-info" hidden>PlumePilot __PP_VERSION__ è un progetto gratuito, open source e indipendente, non affiliato, approvato o distribuito da Multiversity o dagli atenei supportati. Nessun dato viene inviato allo sviluppatore.</p>
+            <div id="plumepilot-project-info" class="project-info" data-role="project-info" hidden><p>PlumePilot __PP_VERSION__ è un progetto gratuito, open source e indipendente, non affiliato, approvato o distribuito da Multiversity o dagli atenei supportati. Nessun dato viene inviato allo sviluppatore.</p>
+              <details class="project-news"><summary>Novità</summary><div data-role="whats-new-content"></div></details>
+            </div>
           </div>
           <button class="hide-menu" data-action="hide" type="button">Nascondi il menu dalla pagina</button>
         </div>
@@ -4712,6 +4721,7 @@
     ui.objectives.addEventListener("click", toggleObjectives);
     ui.testCollection.addEventListener("click", toggleTestExport);
     ui.materials.addEventListener("click", toggleMaterialsExport);
+    renderFloatingWhatsNew(shadow.querySelector('[data-role="whats-new-content"]'));
     ui.projectInfoToggle.addEventListener("click", () => {
       const willOpen = ui.projectInfo.hidden;
       ui.projectInfo.hidden = !willOpen;
@@ -4846,6 +4856,24 @@
       return;
     }
   });
+
+  function renderFloatingWhatsNew(container) {
+    const release = globalThis.PlumePilotWhatsNew.RELEASE;
+    const heading = document.createElement("h3");
+    heading.textContent = `${localized(release.title)} · ${release.version}`;
+    const summary = document.createElement("p");
+    summary.textContent = localized(release.summary);
+    const cards = release.items.map((item) => {
+      const card = document.createElement("article");
+      const title = document.createElement("h4");
+      const text = document.createElement("p");
+      title.textContent = localized(item.title);
+      text.textContent = localized(item.text);
+      card.append(title, text);
+      return card;
+    });
+    container.replaceChildren(heading, summary, ...cards);
+  }
 
   function applyMenuLanguage(value) {
     language.set(value);

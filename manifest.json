@@ -146,6 +146,7 @@
         "language.js",
         "language-ui.js",
         "menu-ux.js",
+        "whats-new.js",
         "floating-menu.js"
       ],
       "run_at": "document_idle",
