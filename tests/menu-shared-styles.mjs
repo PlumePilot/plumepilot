@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const source = readFileSync(new URL("../menu-ux.js", import.meta.url), "utf8");
+let calls = 0;
+let fail = true;
+const context = vm.createContext({ fetch: async () => {
+  calls++;
+  if (fail) return { ok: false };
+  return { ok: true, text: async () => ".ux-select { min-height: 30px; }" };
+} });
+vm.runInContext(source, context);
+const load = context.PlumePilotMenuUx.loadSharedStyles;
+await assert.rejects(load({}, "extension://menu-ux.css"));
+fail = false;
+const a = {}, b = {};
+await Promise.all([load(a, "extension://menu-ux.css"), load(b, "extension://menu-ux.css")]);
+assert.equal(calls, 2, "failed loads can retry and successful loads are shared across rebuilt menus");
+assert.equal(a.textContent, b.textContent);
+assert.match(a.textContent, /min-height: 30px/);
+console.log("PASS: shadow menu stylesheet loading retries failure and shares successful loads");

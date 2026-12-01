@@ -131,11 +131,18 @@ html[data-visual-style="gaming"][data-menu-size="small"] .tab-button,
   width: 100%;
   min-width: 0;
   min-height: 30px;
-  padding: 4px 8px;
+  appearance: none;
+  -moz-appearance: none;
+  -webkit-appearance: none;
+  padding: 4px 28px 4px 8px;
   border: 1px solid var(--sw-border);
   border-radius: 7px;
   color: var(--sw-heading);
-  background: var(--ux-surface);
+  background-color: var(--ux-surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='none' stroke='%239b83c7' stroke-width='2' d='m1 1 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 12px 8px;
   font: 600 var(--ux-copy-size)/1.4 var(--ux-font);
   cursor: pointer;
 }
@@ -169,4 +176,8 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
 :host([data-visual-style="gaming"][data-menu-size="medium"]) .menu-tab {
   padding-inline: 2px;
   gap: 2px;
+}
+
+@media (forced-colors: active) {
+  .ux-select { appearance: auto; background-image: none; padding-right: 8px; }
 }

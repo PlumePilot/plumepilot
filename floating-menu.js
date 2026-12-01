@@ -3889,7 +3889,7 @@
           border-radius: 1px;
         }
       </style>
-      <link rel="stylesheet" href="__PP_MENU_UX_CSS__">
+      <style data-role="shared-menu-styles"></style>
       <button class="launcher" type="button" aria-label="Apri PlumePilot; trascina per spostare l’icona lungo il bordo" aria-expanded="false" aria-controls="studywing-panel" title="Clicca per aprire PlumePilot · Trascina per spostare">
         <img class="launcher-standard" src="__PP_ICON__" alt="" draggable="false">
         <span class="launcher-mascot" aria-hidden="true"></span>
@@ -4141,7 +4141,6 @@
       shadow.querySelector('[data-role="language-status"]').textContent = message;
     }, refreshLanguage);
     hydrateShadowPlaceholders(shadow, {
-      __PP_MENU_UX_CSS__: chrome.runtime.getURL("menu-ux.css"),
       __PP_PIXEL_FONT__: pixelFontUrl,
       __PP_NOTIFICATION_ALERT__: notificationAlertUrl,
       __PP_MASCOT_IDLE_LIGHT__: mascotIdleLightUrl,
@@ -4169,6 +4168,10 @@
     });
     shadow.querySelector('[data-role="platform-subtitle"]').textContent = t`Assistente per ${PLATFORM_NAME}`;
 
+    menuUx.loadSharedStyles(shadow.querySelector('[data-role="shared-menu-styles"]'),
+      chrome.runtime.getURL("menu-ux.css")).then(() => placePanel()).catch(error => {
+        console.warn("[PlumePilot] Shared menu styles could not be loaded", error);
+      });
     document.documentElement.appendChild(host);
     ui = {
       body: shadow.querySelector(".body"),

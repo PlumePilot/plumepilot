@@ -3,6 +3,19 @@
   const t = globalThis.PlumePilotLanguage?.translate || ((parts, ...values) => String.raw({ raw: parts }, ...values));
   const localized = globalThis.PlumePilotLanguage?.text || ((text) => text);
 
+  let sharedStyles;
+  function loadSharedStyles(style, url) {
+    // Fetch in the content-script context rather than relying on a page-owned
+    // stylesheet link inside the shadow tree (not reliable across browsers).
+    if (!sharedStyles) {
+      sharedStyles = fetch(url).then(response => {
+        if (!response.ok) throw new Error("Shared menu styles unavailable");
+        return response.text();
+      }).catch(error => { sharedStyles = null; throw error; });
+    }
+    return sharedStyles.then(css => { style.textContent = css; });
+  }
+
   const gamingFonts = new WeakMap();
   function ensureGamingFont(document, url) {
     if (gamingFonts.has(document)) return gamingFonts.get(document);
@@ -269,5 +282,5 @@
   }
 
   globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, bindCourseNavigation,
-    bindExpansionScroll, ensureGamingFont, applyActionLayout, bindLayoutEditor });
+    bindExpansionScroll, loadSharedStyles, ensureGamingFont, applyActionLayout, bindLayoutEditor });
 })();
