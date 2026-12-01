@@ -1,5 +1,18 @@
 # PlumePilot — Changelog
 
+## 2.36.0 — Italian and English
+
+- Adds a shared language setting for the main menu, floating menu, export tools, and Pausa?.
+- Localizes PlumePilot labels in HTML, PDF, and EPUB exports. Offline HTML quizzes keep the language selected at export time.
+- Uses the same release version and summary in the update banner and the What’s new dialog.
+- Uses distinct language entry points for Chrome’s page and extension contexts so both menus follow the saved language.
+- Removes leftover floating menus after Firefox extension reloads.
+- Keeps the offline quiz sidebar toggle accessible during scrolling and translates generic lesson-section labels in exports.
+- English tab labels fit all Gaming menu sizes while retaining the existing Pixelify Sans font.
+- Falls back to a supported platform tab when Chrome’s audio document fails. The affected failure path also existed in 2.35.3.
+- Includes the audio permission for direct repo testing, matching the existing Chrome/Edge store build permission.
+
+
 ## 2.35.4 — Firefox commission monitor compatibility
 
 - Fixes Firefox background startup by loading `commission-state.js` before `background.js`, allowing exam-commission API responses to be processed and saved.

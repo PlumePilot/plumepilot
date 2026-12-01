@@ -210,11 +210,11 @@ function manifestFor(baseManifest, browser) {
 async function collectSourceSubmissionFiles(directory = root, relativeDirectory = "") {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.name === ".git") continue;
     const relativePath = path.posix.join(relativeDirectory, entry.name);
     const absolutePath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       if (
-        entry.name === ".git" ||
         entry.name === ".github" ||
         entry.name === "docs" ||
         entry.name === "release" ||
@@ -280,10 +280,7 @@ for (const browser of browsers) {
     createFolders: false,
   });
   for (const relativePath of sourceFiles) {
-    const sourceBytes = await readFile(path.join(root,
-      browser === "firefox" && relativePath === "whats-new.js"
-        ? "scripts/whats-new-firefox.js"
-        : relativePath));
+    const sourceBytes = await readFile(path.join(root, relativePath));
     zip.file(relativePath, browser === "firefox"
       ? firefoxReviewSafeSource(relativePath, sourceBytes)
       : sourceBytes, {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 
 const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
 const interceptor = readFileSync(new URL("../commission-interceptor.js", import.meta.url), "utf8");
@@ -49,15 +50,60 @@ assert.match(background, /\*:\/\/\*\.mercatorum\.multiversity\.click\/\*/);
 assert.match(background, /\*:\/\/\*\.utsr\.multiversity\.click\/\*/);
 
 
-assert.match(floating, /function courseSurfaceAvailable\(\)/);
-assert.match(
-  floating,
-  /const supportedSurface =\s*courseSurfaceAvailable\(\) \|\| isCommissionOnlyPage\(\)/,
+const removeStaleHosts = floating.slice(
+  floating.indexOf("  function removeStaleHosts()"),
+  floating.indexOf("  function ensureProgressOverlay()"),
 );
-assert.match(
-  floating,
-  /const shouldShow =\s*settings\.floatingMenuEnabled === true && supportedSurface/,
+const removedHosts = [];
+const staleHosts = [
+  { id: "studywing-floating-menu-host", name: "legacy menu" },
+  { id: "studywing-floating-menu-host", name: "previous menu", owner: "current-extension" },
+  { id: "studywing-course-progress-overlay-host", name: "previous progress bar", owner: "current-extension" },
+  { id: "studywing-floating-menu-host", name: "another installation", owner: "other-extension" },
+];
+vm.runInNewContext(`${removeStaleHosts}\nremoveStaleHosts();`, {
+  HOST_ID: "studywing-floating-menu-host",
+  PROGRESS_OVERLAY_HOST_ID: "studywing-course-progress-overlay-host",
+  extensionId: "current-extension",
+  document: {
+    querySelectorAll(selector) {
+      return staleHosts.filter(({ id }) => selector.split(", ").includes(`#${id}`))
+        .map(({ name, owner }) => ({
+          dataset: { plumepilotExtension: owner },
+          remove: () => removedHosts.push(name),
+        }));
+    },
+  },
+});
+assert.deepEqual(removedHosts, ["legacy menu", "previous menu", "previous progress bar"]);
+
+const applyVisibility = floating.slice(
+  floating.indexOf("  function applyVisibility()"),
+  floating.indexOf("  function scheduleVisibilityCheck()"),
 );
+const visibilityCases = [
+  { name: "course page", course: true, visible: true },
+  { name: "commission page", commission: true, visible: true },
+  { name: "unsupported page", visible: false },
+  { name: "same course during fullscreen transition", fullscreenCourse: "current-course", visible: true },
+  { name: "fullscreen from another course", fullscreenCourse: "other-course", visible: false },
+  { name: "disabled during fullscreen", enabled: false, course: true, fullscreenCourse: "current-course", visible: false },
+];
+for (const { name, course, commission, fullscreenCourse, enabled = true, visible } of visibilityCases) {
+  const calls = [];
+  vm.runInNewContext(`${applyVisibility}\napplyVisibility();`, {
+    settings: { floatingMenuEnabled: enabled },
+    fullscreenCourse,
+    courseSurfaceAvailable: () => course,
+    isCommissionOnlyPage: () => commission,
+    currentCourseCode: () => "current-course",
+    createMenu: () => calls.push("show"),
+    removeMenu: () => calls.push("hide"),
+    renderCommissionExams: () => calls.push("exams"),
+    renderContinuousFullscreen: () => calls.push("fullscreen"),
+  });
+  assert.deepEqual(calls, visible ? ["show", "exams", "fullscreen"] : ["hide", "fullscreen"], name);
+}
 assert.match(floating, /ui\.courseTab\.hidden = false/);
 assert.match(floating, /ui\.courseTools\.inert = !courseAvailable/);
 assert.match(

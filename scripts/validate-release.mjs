@@ -25,18 +25,13 @@ async function validateWhatsNew(zip, browser) {
   const entry = zip.file("whats-new.js");
   if (!entry) throw new Error(`${browser}: Novità mancanti.`);
   const actual = releaseDefinition(await entry.async("string"));
-  const expected = releaseDefinition(await readFile(path.join(root,
-    browser === "firefox" ? "scripts/whats-new-firefox.js" : "whats-new.js"), "utf8"));
+  const expected = releaseDefinition(await readFile(path.join(root, "whats-new.js"), "utf8"));
   if (actual.RELEASE.version !== expectedVersion || JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error(`${browser}: Novità/versione non corrispondono alla definizione sorgente.`);
   }
-  const expectedCards = expectedVersion === "2.35.5" ? (browser === "firefox" ? 5 : 4)
-    : expectedVersion === "2.35.4" ? (browser === "firefox" ? 4 : 3)
-    : expectedVersion === "2.35.3" ? 3
-    : expectedVersion === "2.35.2" ? 6
-    : expectedVersion === "2.35.1" ? (browser === "firefox" ? 9 : 6) : null;
-  if (expectedCards !== null && actual.RELEASE.items.length !== expectedCards) {
-    throw new Error(`${browser}: numero di schede Novità inatteso.`);
+  if (!actual.RELEASE.title || !actual.RELEASE.summary ||
+      !actual.RELEASE.items.length || actual.RELEASE.items.some((item) => !item.title || !item.text)) {
+    throw new Error(`${browser}: testo delle Novità incompleto.`);
   }
 }
 const expectedPdfjsChecksums = new Map([
@@ -161,11 +156,14 @@ for (const browser of expectedBrowsers) {
   if (names.some((name) => name.startsWith("plumepilot-v") || name.startsWith("studywing-v") || name.startsWith("docs/") || name.startsWith("scripts/") || name.startsWith("release/"))) {
     throw new Error(`${browser}: struttura o file di sviluppo inattesi.`);
   }
-  for (const forbidden of ["README.md", "CHANGELOG.md", "INSIDE_PLUMEPILOT.md", "PRIVACY.md", "icons/icon-512.png", "vendor/fontkit-README.md"]) {
+  for (const forbidden of ["exam-alert-test.js", "README.md", "CHANGELOG.md", "INSIDE_PLUMEPILOT.md", "PRIVACY.md", "icons/icon-512.png", "vendor/fontkit-README.md"]) {
     if (zip.file(forbidden)) throw new Error(`${browser}: file ridondante incluso: ${forbidden}.`);
   }
   const manifest = JSON.parse(await zip.file("manifest.json").async("string"));
   validateBrowserManifest(manifest, browser);
+  if (manifest.content_scripts?.some((entry) => entry.js?.includes("exam-alert-test.js"))) {
+    throw new Error(`${browser}: scorciatoia temporanea N ancora registrata.`);
+  }
   await validateWhatsNew(zip, browser);
   if (browser === "firefox") await assertFirefoxReviewSafe(zip, names);
   if (browser === "edge") {
@@ -247,7 +245,7 @@ generatedChecksums.push(`${createHash("sha256").update(sourceBytes).digest("hex"
 const sourceZip = await JSZip.loadAsync(sourceBytes);
 const sourceNames = Object.keys(sourceZip.files).filter((name) => !sourceZip.files[name].dir);
 assertNoMinifiedJavaScript(sourceNames, "Sorgente AMO");
-for (const forbidden of ["INSIDE_PLUMEPILOT.md", "scripts/build-inside-plumepilot.mjs"]) {
+for (const forbidden of ["exam-alert-test.js", "INSIDE_PLUMEPILOT.md", "scripts/build-inside-plumepilot.mjs"]) {
   if (sourceZip.file(forbidden)) throw new Error(`Sorgente AMO: documentazione pubblica inattesa ${forbidden}.`);
 }
 for (const required of [
@@ -256,7 +254,7 @@ for (const required of [
   "THIRD_PARTY_NOTICES.md",
   "scripts/build-release.mjs",
   "scripts/validate-release.mjs",
-  "scripts/whats-new-firefox.js",
+  "whats-new.js",
 ]) {
   if (!sourceZip.file(required)) throw new Error(`Sorgente AMO: file mancante ${required}.`);
 }
@@ -264,7 +262,7 @@ const sourceReadme = await sourceZip.file("AMO_SOURCE_README.md").async("string"
 if (!sourceReadme.includes(`PlumePilot ${expectedVersion}`) || !sourceReadme.includes(`plumepilot-v${expectedVersion}-firefox.zip`)) {
   throw new Error("Sorgente AMO: versione o nome del pacchetto non allineati al manifest.");
 }
-if (Object.keys(sourceZip.files).some((name) => name.startsWith(".git/") || name.startsWith("release/"))) {
+if (Object.keys(sourceZip.files).some((name) => name === ".git" || name.startsWith(".git/") || name.startsWith("release/"))) {
   throw new Error("Sorgente AMO: contiene file Git o artefatti di release.");
 }
 await assertChecksums(sourceZip, expectedReadableVendorChecksums, "Sorgente AMO");
