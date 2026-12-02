@@ -58,3 +58,7 @@ Pausa? uses original snowy scenes for Christmas Light and Dark. Standard and Gam
 Entrambe le varianti Natale mostrano neve leggera. Solo Natale scuro mostra la slitta sopra la luna per un attraversamento fra 32 e 43 secondi di gioco. Gli effetti sono dietro gli oggetti, si fermano durante la pausa e spariscono quando la pagina è nascosta o il movimento ridotto è attivo. Il movimento ridotto conserva il sole e la luna come indicatori del tempo.
 
 Both Christmas variants show light snowfall. In Christmas Dark, the sleigh crosses once above the moon between 32 and 43 seconds of gameplay. Both effects draw behind gameplay objects, freeze with pause and are hidden when the page is hidden or reduced motion is enabled. Reduced motion retains the sun and moon as progress indicators. [Screenshots and measurements](features/christmas-animations-preview/README.md)
+
+Con l’audio attivo, la slitta emette tre brevi gruppi di campanelli durante il passaggio. I campanelli usano il controllo audio di Pausa?.
+
+With sound enabled, the sleigh plays three brief bell clusters during its crossing. The bells use the existing Pausa? sound control.

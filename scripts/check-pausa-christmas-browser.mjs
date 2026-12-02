@@ -45,8 +45,36 @@ async function game(source, settings, { missing, reducedMotion = "reduce" } = {}
       }
       removeAttribute.call(this, name);
     };
+    if (settings.pausaSoundEnabled) {
+      window.bellAudio = [];
+      window.AudioContext = class {
+        currentTime = 0;
+        createOscillator() {
+          return {
+            connect(node) { this.gain = node.gain; return node; },
+            disconnect() { if (this.bell) this.bell.cancelled = true; },
+            start(time) {
+              if (this.gain.peak < .01) {
+                this.bell = { time, peak: this.gain.peak, frequency: this.frequency.value, cancelled: false };
+                window.bellAudio.push(this.bell);
+              }
+            },
+            stop() {},
+            frequency: {},
+          };
+        }
+        createGain() {
+          return { connect() {}, gain: {
+            setValueAtTime() {}, exponentialRampToValueAtTime() {},
+            linearRampToValueAtTime(peak) { this.peak = peak; },
+          } };
+        }
+        close() {}
+      };
+    }
     window.chrome = { runtime: {}, storage: { local: {
       get(defaults, callback) { queueMicrotask(() => callback({ ...defaults, ...settings })); },
+      set(values) { Object.assign(settings, values); },
     }, onChanged: { addListener(listener) { listeners.push(listener); } } } };
     window.applyPreferences = values => {
       const changes = {};
@@ -439,6 +467,76 @@ async function checkMissingSleigh() {
   }
 }
 
+async function checkBells() {
+  const cases = [
+    ["pause", async page => {
+      await page.keyboard.press("p");
+      await page.evaluate(() => window.advanceGame(90));
+      await page.keyboard.press("p");
+    }],
+    ["visibility", async page => {
+      await page.evaluate(() => { window.setHidden(true); window.advanceGame(90); window.setHidden(false); });
+      await page.keyboard.press("p");
+    }],
+    ["mute", async page => {
+      await page.locator("#sound").click();
+      await page.locator("#sound").click();
+    }],
+    ["theme", async page => {
+      for (const themePreference of ["light", "dark"]) {
+        await page.evaluate(value => window.applyPreferences({ themePreference: value }), themePreference);
+        await page.locator('html[data-theme="' + themePreference + '"]').waitFor();
+      }
+    }],
+    ["reduced motion", async page => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.waitForFunction(() => window.bellAudio.every(voice => voice.cancelled), undefined, { polling: 20 });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    }],
+    ["close", page => page.locator("#close").click()],
+    ["complete flight", null],
+  ];
+  for (const [name, interrupt] of cases) {
+    const test = await game(root, { extensionTheme: "christmas", themePreference: "dark", pausaSoundEnabled: true },
+      { reducedMotion: "no-preference" });
+    const { page } = test;
+    const advance = count => page.evaluate(count => window.advanceGame(count, true), count);
+    const read = () => page.evaluate(() => window.bellAudio);
+    try {
+      await page.locator('html[data-theme="dark"]').waitFor();
+      await verifySky(page, christmas.dark);
+      await page.waitForFunction(() => performance.getEntriesByType("resource").some(entry => entry.name.endsWith("/sleigh.png")));
+      await page.locator("#card button").first().click();
+      await advance(2050);
+      assert.equal((await read()).length, 0);
+      await advance(4);
+      const first = await read();
+      assert.equal(first.length, 6);
+      assert.ok(first[0].time < first[2].time && first[2].time < first[4].time);
+      if (interrupt) {
+        await interrupt(page);
+        assert.ok((await read()).every(voice => voice.cancelled), name + " cancels pending voices");
+        await advance(5);
+        assert.equal((await read()).length, 6, name + " does not replay the first cue");
+      } else {
+        await advance(450);
+        const cues = await read();
+        assert.equal(cues.length, 18);
+        assert.ok(cues[6].peak > cues[0].peak && cues[6].peak > cues[12].peak);
+        await advance(3100);
+        const result = await page.locator("#card").innerText();
+        assert.match(result, /16 \/ 90/);
+        await page.locator("#card button").last().click();
+        await advance(2060);
+        assert.equal((await read()).length, 24, "Replay has a new first cue");
+      }
+      assert.deepEqual(test.errors, []);
+    } finally {
+      await test.context.close();
+    }
+  }
+}
+
 async function sampleCadence(source, build) {
   const test = await game(source, { extensionTheme: "christmas", themePreference: "dark" }, { reducedMotion: "no-preference" });
   try {
@@ -497,6 +595,7 @@ try {
   await checkMissingArt("sun.png", christmas.light);
   await checkEnvironment();
   await checkMissingSleigh();
+  await checkBells();
   const cadence = [await sampleCadence(baseline, "XMAS-02"), await sampleCadence(root, "XMAS-03")];
   const report = { chromium: browser.version(), framesPerSample: 900, results, cadence, switching };
   await writeFile(path.join(output, "performance.json"), `${JSON.stringify(report, null, 2)}\n`);

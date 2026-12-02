@@ -505,6 +505,25 @@ async function checkChristmasThemes() {
       assert.equal(await root.getAttribute('data-visual-style'), 'standard');
       await checkPalette(root, appearance);
     }
+    for (const [page, neighbors] of [[popup, ['h1', '#status']], [floating, ['.identity', '.close']]]) {
+      const tree = page.locator('.christmas-header-tree');
+      assert.equal(await tree.getAttribute('aria-hidden'), 'true');
+      const visual = await tree.evaluate(async (node, neighbors) => {
+        const bounds = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const image = new Image();
+        image.src = node.src || style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1];
+        await image.decode();
+        const [left, right] = neighbors.map(selector => node.closest('.brand-header, .header').querySelector(selector).getBoundingClientRect());
+        return { width: bounds.width, height: bounds.height, source: new URL(image.src).pathname,
+          size: [image.naturalWidth, image.naturalHeight], clear: left.right <= bounds.left && bounds.right <= right.left };
+      }, neighbors);
+      assert.ok(visual.width > 0 && visual.width <= 32);
+      assert.equal(visual.height, page === popup ? 22 : 32);
+      assert.equal(visual.source, '/assets/christmas/header-tree.png');
+      assert.deepEqual(visual.size, [32, 32]);
+      assert.equal(visual.clear, true);
+    }
     for (const [page, selector] of [[popup, '.brand-logo-gaming'], [floating, '.header-logo-gaming'], [floating, '.launcher-mascot']]) {
       const mascot = await page.locator(selector).evaluate(async node => {
         const style = getComputedStyle(node);
@@ -583,6 +602,7 @@ async function checkChristmasThemes() {
       assert.equal(await game.locator('#overlay').isHidden(), true);
       await popup.locator('input[name="visualStyle"][value="gaming"]').check();
       assert.equal(await floatingRoot.getAttribute('data-visual-style'), 'gaming');
+      for (const page of [popup, floating]) assert.equal(await page.locator('.christmas-header-tree').isHidden(), true);
       assert.equal(await floatingRoot.getAttribute('data-bar-style'), 'parchment');
       await preferences(floating, true);
       await floatingChoice.check();
@@ -592,6 +612,7 @@ async function checkChristmasThemes() {
       assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'gaming');
       await floating.locator('input[name="studywing-visual-style"][value="standard"]').check();
       assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'standard');
+      for (const page of [popup, floating]) assert.equal(await page.locator(".christmas-header-tree").isHidden(), true);
       assert.equal(await popup.evaluate(() => window.__swStore.extensionTheme), null);
       assert.deepEqual(await popup.evaluate(() => window.__swStore.studywingAchievements), state);
       assert.deepEqual(await popup.evaluate(() => window.__swStore.gamingCosmetics), cosmetics);

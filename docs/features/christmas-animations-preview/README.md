@@ -47,3 +47,13 @@ The GPL-3.0-only sleigh PNG is 108 × 19 pixels and 385 bytes. It is generated b
 Esegui `scripts/check-pausa-christmas-browser.mjs` con `--playwright`, `--browser`, `--baseline-root` e `--output-dir`. Aggiungi `--record-crossing` per produrre 85 PNG del canvas in `crossing-frames/` a 7,5 fotogrammi al secondo. Converti la sequenza con FFmpeg con ridimensionamento nearest-neighbor. I pacchetti runtime escludono queste catture. [Guida ai temi](../theme-system.md)
 
 Run `scripts/check-pausa-christmas-browser.mjs` with `--playwright`, `--browser`, `--baseline-root` and `--output-dir`. Add `--record-crossing` to write 85 canvas PNGs in `crossing-frames/` at 7.5 frames per second. Convert the sequence with FFmpeg using nearest-neighbor scaling. The runtime packages exclude these captures. [Theme guide](../theme-system.md)
+
+## Ritocchi finali / Final polish
+
+Nel nuovo campione la media CPU con audio disattivato è 0,042 ms in Chiaro e 0,052 ms in Scuro, con p95 di 0,1 e 0,2 ms. La mediana e il p95 della cadenza in Scuro sono 16,7 e 16,8 ms. Il fixture ha stimato tre callback mancanti su 240 intervalli. Le prove audio separate verificano la pianificazione e la cancellazione delle voci con Web Audio simulato. [Misure del nuovo campione](performance-polish.json)
+
+In the new sample, mean CPU callback time with audio muted was 0.042 ms in Light and 0.052 ms in Dark, with p95 at 0.1 and 0.2 ms. Dark cadence median and p95 were 16.7 and 16.8 ms. The fixture estimated three missed callbacks across 240 intervals. Separate tests verified voice scheduling and cancellation with simulated Web Audio. [New sample measurements](performance-polish.json)
+
+L’albero pesa 517 byte compressi e circa 4 KiB decodificati per copia. Gli asset natalizi totalizzano 12.389 byte. I campanelli usano il contesto audio esistente e occupano al massimo sei voci per gruppo. [Intestazioni aggiornate](../christmas-theme-preview/README.md)
+
+The tree adds 517 compressed bytes and an estimated 4 KiB decoded per copy. Christmas artwork totals 12,389 bytes. The bells use the existing audio context and schedule at most six voices per cluster. [Updated headers](../christmas-theme-preview/README.md)

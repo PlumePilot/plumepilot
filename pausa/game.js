@@ -19,6 +19,9 @@
   const themeSettings = {};
   const imageResources = new Map();
   const snowParticles = [];
+  const bellVoices = new Set();
+  // Crossing fractions and peak gain per partial, quietest at the edges.
+  const bellCues = [[.2, .003], [.5, .006], [.8, .0035]];
   let visibleTheme, pendingTheme;
   // Fixed, uneven star positions; no random jump between animation frames.
   const stars = [];
@@ -77,6 +80,7 @@
   }
 
   function syncSleigh() {
+    if (!visibleTheme?.sleigh || reducedMotion.matches) cancelBells();
     if (!visibleTheme?.sleigh) return;
     if (!reducedMotion.matches) {
       // Optional artwork loads after the visible scene has been applied.
@@ -107,6 +111,7 @@
   }
   function setSound(value, persist = false) {
     soundEnabled = !!value;
+    if (!soundEnabled) cancelBells();
     soundButton.textContent = soundEnabled ? "🔊" : "🔇";
     soundButton.setAttribute("aria-label", soundEnabled ? t`Disattiva audio` : "Attiva audio");
     if (persist) {
@@ -139,7 +144,7 @@
   systemTheme.addEventListener("change", resolveTheme);
   reducedMotion.addEventListener("change", syncSleigh);
 
-  function tone(frequency, duration, type = "sine", delay = 0, volume = .065) {
+  function tone(frequency, duration, type = "sine", delay = 0, volume = .065, bell = false) {
     if (!soundEnabled) return;
     try {
       audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
@@ -152,8 +157,34 @@
       gain.gain.exponentialRampToValueAtTime(.001, start + duration);
       oscillator.connect(gain).connect(audioContext.destination);
       oscillator.start(start); oscillator.stop(start + duration + .01);
+      if (bell) {
+        bellVoices.add(oscillator);
+        oscillator.onended = () => bellVoices.delete(oscillator);
+      }
     } catch { /* A browser without Web Audio keeps the game playable. */ }
   }
+  function cancelBells() {
+    for (const voice of bellVoices) {
+      voice.disconnect();
+      voice.stop();
+    }
+    bellVoices.clear();
+  }
+
+  function playSleighBells(progress, previousProgress) {
+    if (!soundEnabled || state !== "playing") return;
+    for (const [cue, volume] of bellCues) {
+      if (!(previousProgress < cue && progress >= cue)) continue;
+      // Staggered inharmonic partials give each strike a short metallic ring.
+      for (let strike = 0; strike < 3; strike += 1) {
+        const frequency = 1570 + strike * 117;
+        const delay = strike * .083;
+        tone(frequency, .085, "sine", delay, volume, true);
+        tone(frequency * 1.57, .05, "sine", delay, volume * .48, true);
+      }
+    }
+  }
+
   function effect(name) {
     if (name === "dispensa") tone(480, .075, "sine");
     if (name === "test") tone(620, .055, "triangle");
@@ -181,6 +212,7 @@
     card.append(heading, info, row);
   }
   function reset() {
+    cancelBells();
     // Unlock Web Audio on the start/retry gesture when the initial preference is on.
     if (soundEnabled) {
       try {
@@ -195,6 +227,7 @@
   }
   function close() {
     state = "closed";
+    cancelBells();
     visibleTheme = pendingTheme = null;
     releaseUnusedImages();
     audioContext?.close();
@@ -203,6 +236,7 @@
   function pause() {
     if (state === "playing") {
       state = "paused";
+      cancelBells();
       show(t`Pausa`, `<p>${t`Il livello riprende da qui quando vuoi.`}</p>`, [
         { label: t`Riprendi`, primary: true, onClick: () => { state = "playing"; overlay.hidden = true; lastFrame = performance.now(); } },
         { label: t`Torna a studiare`, onClick: close },
@@ -210,7 +244,7 @@
     } else if (state === "paused") { state = "playing"; overlay.hidden = true; lastFrame = performance.now(); }
   }
   function finish() {
-    state = "finished"; effect("finish");
+    state = "finished"; cancelBells(); effect("finish");
     const sum = Object.values(totals).reduce((a, b) => a + b, 0);
     const cfu = Math.round(30 * sum / level.collectibles.length);
     show(t`Ecco come è andata`, `<div class="scores">📚 ${t`Dispense`} · ${totals.dispensa} / 30<br>📝 ${t`Test`} · ${totals.test} / 30<br>🎯 ${t`Obiettivi`} · ${totals.obiettivo} / 30</div><p><strong>${sum} / 90 ${t`raccolti`}</strong><br>🎓 <strong>${cfu} / 30 ${t`CFU di Plume`}</strong></p><p><em>${t`Ok, pausa finita.`}</em></p>`, [
@@ -325,7 +359,7 @@
     ctx.fillStyle = palette.ground; ctx.fillRect(0, FLOOR, W, H - FLOOR);
   }
 
-  function renderEnvironment({ snow, sleigh, sleighResource }) {
+  function renderEnvironment({ snow, sleigh, sleighResource }, previousElapsed) {
     if (document.hidden || reducedMotion.matches) return;
     const sprite = sleighResource?.image;
     if (sprite?.complete && sprite.naturalWidth && elapsed > sleigh.start && elapsed < sleigh.start + sleigh.duration) {
@@ -336,6 +370,7 @@
         // The sprite fits above the moon's orbit.
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(sprite, x, 4, width, sprite.naturalHeight * 2);
+        playSleighBells(progress, (previousElapsed - sleigh.start) / sleigh.duration);
       }
     }
     if (!snow) return;
@@ -358,12 +393,12 @@
     }
   }
 
-  function render() {
+  function render(previousElapsed) {
     if (!visibleTheme) return;
     const { art, appearance } = visibleTheme;
     const dark = appearance === "dark";
     renderBackground(visibleTheme);
-    if (visibleTheme.snow || visibleTheme.sleigh) renderEnvironment(visibleTheme);
+    if (visibleTheme.snow || visibleTheme.sleigh) renderEnvironment(visibleTheme, previousElapsed);
     level.collectibles.forEach((item, index) => {
       if (taken.has(index)) return;
       const x = PX + (item.time - elapsed) * SPEED, cy = item.y * H;
@@ -427,7 +462,8 @@
     const dt = Math.min(.05, (now - (lastFrame || now)) / 1000);
     lastFrame = now;
     if (state === "closed") return;
-    tick(dt); render(); requestAnimationFrame(frame);
+    const previousElapsed = elapsed;
+    tick(dt); render(previousElapsed); requestAnimationFrame(frame);
   }
   document.addEventListener("visibilitychange", () => { if (document.hidden && state === "playing") pause(); lastFrame = performance.now(); });
   window.addEventListener("keydown", (event) => {

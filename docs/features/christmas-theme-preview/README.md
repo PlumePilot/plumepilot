@@ -4,6 +4,10 @@ Schermate da Chromium 154 con pagine e dati sintetici. Le colonne mostrano il me
 
 Screenshots from Chromium 154 with synthetic pages and data. The columns show the main and floating menus at all three sizes. IT and EN indicate the interface language. The two original WebP logos supplied by the maintainer also appear in the launcher.
 
+Le intestazioni Natale di entrambi i menu mostrano l’albero pixel art condiviso.
+
+Both Christmas menu headers show the shared pixel-art tree.
+
 | Aspetto / Appearance | Dimensione / Size | Menu principale / Main menu | Menu fluttuante / Floating menu |
 | --- | --- | --- | --- |
 | Chiaro / Light | Piccolo / Small | [EN](main-light-small-en.png) | [EN](floating-light-small-en.png) |

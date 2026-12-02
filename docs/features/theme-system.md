@@ -14,6 +14,8 @@ Il dataset `extensionTheme` identifica lo stile risolto e `studywingTheme` contr
 
 I colori delle azioni, degli stati e del focus restano distinti. I controlli nativi conservano la navigazione da tastiera e i tre formati del menu. Il tema non avvia lavori periodici. Il movimento ridotto disabilita le transizioni decorative di schede e launcher. Le fixture verificano le coppie di contrasto dei token e producono immagini per il collaudo visivo.
 
+Le intestazioni dei due menu di Natale condividono l’albero pixel art originale `assets/christmas/header-tree.png` (PNG RGBA 32 × 32, 517 byte, GPL-3.0-only). La decorazione statica è nascosta alle tecnologie assistive. Si restringe con lo spazio disponibile e lascia il sottotitolo del popup a tutta larghezza.
+
 ## Disponibilità e progressione
 
 `isAvailable` legge una politica `free` oppure `exp`. Una definizione EXP indica una soglia o un `rewardId` già sbloccato. Una definizione gratuita rimane disponibile indipendentemente da data ed EXP. Le funzioni leggono lo stato e restituiscono la scelta, senza modificarlo.
@@ -51,6 +53,8 @@ Entrambe le varianti Natale hanno 26 fiocchi da 1–3 pixel con due opacità. Sc
 
 L’immagine facoltativa della slitta si carica quando Natale scuro è visibile e il movimento è consentito. Il caricamento lascia il gioco utilizzabile. Un errore lascia la scena attiva con la neve e la luna. Il cambio di tema, il movimento ridotto e la chiusura rilasciano il riferimento quando non serve più. Il tempo del livello fissa la posizione anche durante la pausa e i cambi in partita. Il renderer salta i due effetti quando la pagina è nascosta o il sistema richiede movimento ridotto. Riprova riporta il tempo a zero e rende possibile il passaggio una volta nel nuovo livello.
 
+La slitta emette tre brevi gruppi di campanelli al 20%, 50% e 80% del passaggio, con volume più alto al centro. Usa lo stesso contesto Web Audio degli effetti di gioco. Le soglie vengono attraversate con il tempo di gioco e richiedono slitta visibile, audio attivo e partita in corso. Pausa, pagina nascosta, audio disattivato, cambio tema, movimento ridotto e chiusura interrompono le voci programmate.
+
 ## Budget di prestazioni e memoria
 
 - Riusa il canvas 2D da 960 × 400. Preferisci sfondi da 480 × 200 ingranditi esattamente 2× con nearest-neighbor. Scegli PNG ottimizzato o WebP lossless confrontando dimensioni e resa.
@@ -86,3 +90,7 @@ The catalogue configures `snow` with `count` and an eight-digit RGBA hex `color`
 The sleigh loads when Christmas Dark is visible and motion is allowed. It can fail silently while the snow and moon continue. The game releases unused references on theme changes, reduced motion, and close. Both effects use the existing game clock, freeze during pause, and resume at the same progress after theme changes. A replay restarts the clock. The environmental pass skips both effects when the page is hidden or reduced motion is enabled. The celestial indicator still follows the game clock.
 
 For future effects, draw in `renderEnvironment` immediately after `renderBackground` and before gameplay objects. Reuse the active configuration, images, clock and deterministic particle data. Keep effects independent of physics, input, gameplay randomness, audio and scoring. The browser fixture compares complete flights with effects enabled and disabled. Installed Chrome, Edge, Firefox, and LMS checks remain part of maintainer testing. [XMAS-03 gallery and measurements](christmas-animations-preview/README.md)
+
+Both Christmas menu headers share the original GPL-3.0-only 32 × 32 RGBA tree (`assets/christmas/header-tree.png`, 517 bytes). The static decoration is hidden from assistive technology and shrinks with available space. The popup subtitle retains its full width.
+
+Sleigh bells use the existing Web Audio context. Three quiet clusters play at 20%, 50% and 80% of the visible crossing with the strongest cluster at the center. Each cue triggers only when gameplay crosses its threshold with sound enabled. Muting, pausing, hiding the page, leaving Christmas Dark, enabling reduced motion or closing stops pending voices. Replay resets the crossing clock.

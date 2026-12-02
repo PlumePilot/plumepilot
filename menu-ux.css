@@ -376,6 +376,30 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
   border: 1px solid var(--xmas-gold-edge);
   box-shadow: 0 2px 6px var(--xmas-shadow);
 }
+.christmas-header-tree { display: none; }
+:root[data-extension-theme="christmas"] .christmas-header-tree,
+:host([data-extension-theme="christmas"]) .christmas-header-tree {
+  display: block;
+  flex: 0 1 32px;
+  min-width: 0;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  background: var(--sw-xmas-header-tree, none) center / contain no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+/* Keep the popup subtitle's full width, including with a long status label. */
+:root[data-extension-theme="christmas"] .brand-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:root[data-extension-theme="christmas"] .brand-title .christmas-header-tree {
+  flex-basis: 22px;
+  width: 22px;
+  height: 22px;
+}
 :root[data-extension-theme="christmas"] .brand-logo-standard,
 :host([data-extension-theme="christmas"]) :is(.header-logo-standard, .launcher-standard) { display: none; }
 :host([data-extension-theme="christmas"]) .header-logo { width: 34px; height: 34px; }
