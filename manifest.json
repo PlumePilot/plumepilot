@@ -37,6 +37,7 @@
   ],
   "background": {
     "scripts": [
+      "theme-catalogue.js",
       "achievements.js",
       "commission-state.js",
       "sound-settings.js",
@@ -138,6 +139,7 @@
         "*://*.utsr.multiversity.click/*"
       ],
       "js": [
+        "theme-catalogue.js",
         "commission-state.js",
         "achievements.js",
         "sound-settings.js",

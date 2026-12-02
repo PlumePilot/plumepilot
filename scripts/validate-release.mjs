@@ -158,7 +158,7 @@ function validateBrowserManifest(manifest, browser) {
     const expected = ["authenticationInfo", "websiteContent", "websiteActivity"];
     if (JSON.stringify(permissions) !== JSON.stringify(expected)) throw new Error("Firefox: dichiarazione dati errata.");
     if (!manifest.background?.scripts || manifest.background?.service_worker) throw new Error("Firefox: background errato.");
-    const expectedBackgroundScripts = ["achievements.js", "commission-state.js", "sound-settings.js", "whats-new.js", "background.js"];
+    const expectedBackgroundScripts = ["theme-catalogue.js", "achievements.js", "commission-state.js", "sound-settings.js", "whats-new.js", "background.js"];
     if (JSON.stringify(manifest.background.scripts) !== JSON.stringify(expectedBackgroundScripts)) {
       throw new Error("Firefox: commission-state.js deve precedere background.js (dipendenze background incomplete o fuori ordine).");
     }

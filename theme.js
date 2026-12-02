@@ -4,51 +4,32 @@
   const THEME_KEY = "themePreference";
   const VISUAL_STYLE_KEY = "visualStyle";
   const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-  let preference = "system";
-  let visualStyle = "standard";
-
-  function normalizeTheme(value) {
-    return value === "light" || value === "dark" ? value : "system";
-  }
-
-  function resolvedTheme() {
-    if (preference === "system") return systemTheme.matches ? "dark" : "light";
-    return preference;
-  }
+  const settings = { [THEME_KEY]: "system", [VISUAL_STYLE_KEY]: "standard", extensionTheme: null, studywingAchievements: null };
 
   function applyTheme() {
-    const resolved = resolvedTheme();
-    document.documentElement.dataset.studywingTheme = resolved;
-    document.documentElement.style.colorScheme = resolved;
-  }
-
-  function applyVisualStyle() {
+    const active = globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches);
+    const visualStyle = globalThis.PlumePilotThemes.normalizeStyle(settings[VISUAL_STYLE_KEY]);
+    document.documentElement.dataset.studywingTheme = active.appearance;
+    document.documentElement.dataset.extensionTheme = active.id;
     document.documentElement.dataset.visualStyle = visualStyle;
+    document.documentElement.style.colorScheme = active.appearance;
   }
 
   applyTheme();
-  applyVisualStyle();
-
-  chrome.storage.local.get({ [THEME_KEY]: "system", [VISUAL_STYLE_KEY]: "standard" }, (result) => {
-    preference = normalizeTheme(result[THEME_KEY]);
-    visualStyle = result[VISUAL_STYLE_KEY] === "gaming" ? "gaming" : "standard";
+  chrome.storage.local.get(settings, (result) => {
+    Object.assign(settings, result);
     applyTheme();
-    applyVisualStyle();
   });
-
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes[THEME_KEY]) {
-      preference = normalizeTheme(changes[THEME_KEY].newValue);
-      applyTheme();
+    let changed = false;
+    for (const key of Object.keys(settings)) {
+      if (changes[key]) {
+        settings[key] = changes[key].newValue;
+        changed = true;
+      }
     }
-    if (changes[VISUAL_STYLE_KEY]) {
-      visualStyle = changes[VISUAL_STYLE_KEY].newValue === "gaming" ? "gaming" : "standard";
-      applyVisualStyle();
-    }
+    if (changed) applyTheme();
   });
-
-  systemTheme.addEventListener("change", () => {
-    if (preference === "system") applyTheme();
-  });
+  systemTheme.addEventListener("change", applyTheme);
 })();

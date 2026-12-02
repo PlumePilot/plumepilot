@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 
 // A small canvas/DOM smoke test catches runtime mistakes without relying on a
 // browser installation. Manual playtesting still decides whether flight feels good.
+function runGame(seasonal = false) {
 const elements = new Map();
 const element = (id) => {
   if (!elements.has(id)) elements.set(id, {
@@ -45,13 +46,35 @@ const sandbox = {
   window: { location: { search: "?hitbox=1" }, addEventListener() {}, close() {} },
   requestAnimationFrame: (fn) => { nextFrame = fn; },
 };
+let storageChanged;
+if (seasonal) sandbox.chrome = { storage: {
+  local: { get(defaults, callback) { callback({ ...defaults, visualStyle: "gaming", themePreference: "light" }); } },
+  onChanged: { addListener(callback) { storageChanged = callback; } },
+} };
 sandbox.globalThis = sandbox;
+runInNewContext(readFileSync(new URL("../theme-catalogue.js", import.meta.url), "utf8"), sandbox);
+if (seasonal) {
+  const originalResolve = sandbox.PlumePilotThemes.resolve;
+  sandbox.PlumePilotThemes = { ...sandbox.PlumePilotThemes, resolve(settings, dark) {
+    const active = originalResolve(settings, dark);
+    return { ...active, id: "synthetic", cosmetics: { palette: { sky: "#123456" }, assets: { plume: "assets/missing.png" } } };
+  } };
+}
+runInNewContext(readFileSync(new URL("../pausa/theme.js", import.meta.url), "utf8"), sandbox);
 runInNewContext(readFileSync(new URL("../pausa/level.js", import.meta.url), "utf8"), sandbox);
 runInNewContext(readFileSync(new URL("../pausa/game.js", import.meta.url), "utf8"), sandbox);
 const start = element("card").children[2].children.find((button) => button.textContent === "Inizia");
 assert.ok(start);
 start.listeners.click();
 for (let now = 0; now < 91_000; now += 50) {
+  if (seasonal && now === 2500) {
+    storageChanged({ extensionTheme: { newValue: "synthetic" }, themePreference: { newValue: "dark" } }, "local");
+    assert.equal(sandbox.document.documentElement.dataset.theme, "dark");
+  }
+  if (seasonal && now === 4000) {
+    storageChanged({ themePreference: { newValue: "light" } }, "local");
+    assert.equal(sandbox.document.documentElement.dataset.theme, "light");
+  }
   const frame = nextFrame; assert.equal(typeof frame, "function"); frame(now);
 }
 assert.equal(element("card").children[0].textContent, "Ecco come è andata");
@@ -61,4 +84,8 @@ assert.ok(draws > 100, "Sprite render branch was not exercised");
 assert.ok(hitboxOutlines.length > 100);
 assert.equal(hitboxOutlines[0][2], 38);
 assert.equal(hitboxOutlines[0][3], 44);
-console.log("Pausa? runtime smoke: rendered sprites and reached the final summary.");
+return { outlines: hitboxOutlines, pencils: pencilPositions, draws,
+  summary: element("card").children[1].innerHTML };
+}
+assert.deepEqual(runGame(true), runGame(), "Cosmetic configuration preserves the deterministic gameplay outcome and collision geometry");
+console.log("Pausa? runtime smoke: original and synthetic cosmetics reach identical gameplay outcomes.");

@@ -60474,3 +60474,8 @@ Le fonti verranno ampliate capitolo per capitolo (DOM, Fetch/API, storage, EPUB,
 
 - TypeScript Handbook — Type Checking JavaScript Files
   https://www.typescriptlang.org/docs/handbook/type-checking-javascript-files.html
+
+
+## Aggiornamento architetturale THEME-01
+
+La base per i temi stagionali è documentata nella [guida ai temi](docs/features/theme-system.md). Il catalogo condiviso distingue disponibilità, aspetto chiaro/scuro e ricompense EXP. Pausa? consuma una configurazione cosmetica con fallback agli asset originali attraverso lo storage dell’estensione. Le definizioni stagionali di prova sono isolate nei test.

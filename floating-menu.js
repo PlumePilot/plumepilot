@@ -74,6 +74,7 @@
     notificationVolume: 70,
     visualStyle: "standard",
     themePreference: "system",
+    extensionTheme: null,
     menuSize: "medium",
     floatingMenuEnabled: true,
     floatingMenuPosition: DEFAULT_POSITION,
@@ -179,23 +180,19 @@
   }
 
   function normalizeTheme(value) {
-    return value === "light" || value === "dark" ? value : "system";
+    return globalThis.PlumePilotThemes.normalizeAppearance(value);
   }
 
   function applyTheme() {
-    const preference = normalizeTheme(settings.themePreference);
-    const theme =
-      preference === "system"
-        ? systemTheme.matches
-          ? "dark"
-          : "light"
-        : preference;
+    const active = globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches);
+    const theme = active.appearance;
+    if (host) host.dataset.extensionTheme = active.id;
     if (host) host.dataset.studywingTheme = theme;
     if (progressOverlayHost) progressOverlayHost.dataset.theme = theme;
   }
 
   function normalizeVisualStyle(value) {
-    return value === "gaming" ? "gaming" : "standard";
+    return globalThis.PlumePilotThemes.normalizeStyle(value);
   }
 
   function canPlayMascotIdle() {
@@ -343,12 +340,7 @@
   }
 
   function resolvedTheme() {
-    const preference = normalizeTheme(settings.themePreference);
-    return preference === "system"
-      ? systemTheme.matches
-        ? "dark"
-        : "light"
-      : preference;
+    return globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches).appearance;
   }
 
   function currentCourseProgress() {
@@ -1134,7 +1126,7 @@
       for (const kind of ["bar", "launcher"]) {
         const threshold =
           kind === "bar" ? set.barThreshold : set.launcherThreshold;
-        const available = unlocked.has(`${kind}:${set.id}`);
+        const available = globalThis.PlumePilotThemes.rewardAvailable(set, kind, model.state);
         const active = cosmetics[`${kind}Style`] === set.id;
         const card = document.createElement("div");
         card.className = "reward-card";
@@ -4915,7 +4907,7 @@
       applyVisualStyle();
       claimEnabledGamingAchievements();
     }
-    if (changes.themePreference) applyTheme();
+    if (changes.themePreference || changes.extensionTheme || changes.visualStyle || changes.studywingAchievements) applyTheme();
     if (changes.pegasoContinuousFullscreen) renderContinuousFullscreen();
     if (changes.menuSize) applyMenuSize();
     if (
