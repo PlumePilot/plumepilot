@@ -17,12 +17,12 @@ const browser=await chromium.launch({executablePath:browserPath,headless:true,ar
 const errors=[];
 const contexts=[];
 
-async function pair(style='standard',size='medium',theme='light',platform='pegaso',reducedMotion='reduce') {
+async function pair(style='standard',size='medium',theme='light',platform='pegaso',reducedMotion='reduce', initialPreferences={}) {
   const courseKey=`${platform}:COURSE`;
   let stored={enabled:true,stopAtTests:false,autoCompleteTests:false,visualStyle:style,menuSize:size,themePreference:theme,
     floatingMenuEnabled:true,autoplayChapterLimitEnabled:false,autoplayChapterLimits:{[courseKey]:3},
     autoplayChapterLimitStatuses:{[courseKey]:{courseCode:'COURSE',platformId:platform,limit:3,maximum:12,completed:0,enabled:false,reached:false}},
-    autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false};
+    autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false, ...initialPreferences};
   const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
   await context.route(base+'**',async route=>{
@@ -59,10 +59,15 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     };
     const local={
       get(keys,cb){
-        let result=typeof keys==='object'&&!Array.isArray(keys)?{...keys}:{};
-        for(const key of (typeof keys==='string'?[keys]:Array.isArray(keys)?keys:Object.keys(keys||window.__swStore)))
-          if(key in window.__swStore)result[key]=window.__swStore[key];
-        if(cb)queueMicrotask(()=>cb(result));else return Promise.resolve(result);
+        const read = window.__swRead().then(values => {
+          window.__swStore = values;
+          const result = typeof keys==='object'&&!Array.isArray(keys) ? {...keys} : {};
+          for (const key of (typeof keys==='string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys||values))) {
+            if (key in values) result[key]=values[key];
+          }
+          return result;
+        });
+        if (cb) read.then(cb); else return read;
       },
       set(values,cb){return window.__swWrite(values).then(()=>cb?.());},
       remove(keys,cb){return window.__swWrite(Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,null]))).then(()=>cb?.());},
@@ -95,6 +100,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     const attach=Element.prototype.attachShadow;
     Element.prototype.attachShadow=function(options){return attach.call(this,{...options,mode:'open'});};
   },{base,manifest,stored,platform});
+  await context.exposeBinding('__swRead', () => stored);
   const popup=await context.newPage();await popup.setViewportSize({width:500,height:600});await popup.goto(base+'popup.html');
   const floating=await context.newPage();await floating.goto(`https://lms.${platform}.multiversity.click/videolezioni/COURSE`);
   const isolatedScripts = manifest.content_scripts.find(entry => entry.js.includes('floating-menu.js')).js;
@@ -439,9 +445,157 @@ async function checkMenuUx() {
   console.log('PASS: 12 theme/style/size combinations, matching typography and checkbox accents, expansion scrolling, all three platform fixtures, no runtime errors');
 }
 
+async function checkChristmasThemes() {
+  const progressOverlay = '#studywing-course-progress-overlay-host';
+  const host = '#studywing-floating-menu-host';
+  const sizeCases = ['small', 'medium', 'large'];
+  const appearances = ['light', 'dark'];
+  const luminance = (hex) => {
+    const [r, g, b] = hex.slice(1).match(/../g).map(pair => {
+      const value = Number.parseInt(pair, 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  async function preferences(page, floating) {
+    await page.locator(floating ? '[data-tab="preferences"]' : '#preferencesTab').click();
+    const interfaceHeading = page.locator(floating ? '#studywing-interface-preferences-heading' : '#interfaceSectionTitle');
+    if (!(await interfaceHeading.evaluate(node => node.parentElement.open))) await interfaceHeading.click();
+    return page.locator('.christmas-choice input');
+  }
+  async function checkPalette(root, appearance) {
+    const expected = appearance === 'light' ? '#f4f1e8' : '#142d25';
+    const colors = await root.evaluate(node => {
+      const css = (node.shadowRoot || document).querySelector('style[data-role="shared-menu-styles"]');
+      const style = getComputedStyle(node);
+      return {
+        canvas: style.getPropertyValue('--xmas-canvas').trim(),
+        loaded: !node.shadowRoot || Boolean(css?.textContent.includes('--xmas-canvas')),
+        pairs: [
+          ['ink', 'panel'], ['muted', 'elevated'], ['heading', 'panel'], ['error', 'error-bg'],
+          ['success', 'success-bg'], ['warning', 'warning-bg'], ['disabled', 'disabled-bg'],
+          ['key', 'panel'],
+        ].map(pair => pair.map(value => style.getPropertyValue('--xmas-' + value).trim())),
+        button: style.getPropertyValue('--xmas-button-end').trim(),
+      };
+    });
+    assert.equal(colors.canvas, expected);
+    assert.equal(colors.loaded, true);
+    for (const [first, second] of [...colors.pairs, ['#ffffff', colors.button]]) {
+      const values = [luminance(first), luminance(second)].sort((a, b) => b - a);
+      assert.ok((values[0] + 0.05) / (values[1] + 0.05) >= 4.5, `${first} / ${second} contrast`);
+    }
+  }
+  for (const size of sizeCases) for (const appearance of appearances) {
+    const lang = size === 'medium' ? (appearance === 'light' ? 'it' : 'en') : (appearance === 'light' ? 'en' : 'it');
+    const state = { totalExp: 180, claimedAchievementIds: ['complete-lesson'] };
+    const cosmetics = { barStyle: 'parchment', launcherStyle: 'parchment' };
+    const { popup, floating, context, set } = await pair('standard', size, appearance, 'pegaso', 'reduce', {
+      plumePilotLanguage: lang, studywingAchievements: state, gamingCosmetics: cosmetics,
+      courseProgressOverlayEnabled: true, courseProgressThresholdEnabled: true,
+    });
+    const mainRoot = popup.locator('html');
+    const floatingRoot = floating.locator(host);
+    const popupChoice = await preferences(popup, false);
+    const floatingChoice = await preferences(floating, true);
+    const source = appearance === 'light' ? popup : floating;
+    await (appearance === 'light' ? popupChoice : floatingChoice).check();
+    for (const root of [mainRoot, floatingRoot, floating.locator(progressOverlay)]) {
+      assert.equal(await root.getAttribute('data-extension-theme'), 'christmas');
+      assert.equal(await root.getAttribute('data-visual-style'), 'standard');
+      await checkPalette(root, appearance);
+    }
+    for (const choice of [popupChoice, floatingChoice]) {
+      assert.equal(await choice.isChecked(), true);
+      assert.match(await choice.locator('..').innerText(), lang === 'en' ? /Christmas\s+Free · No EXP required/ : /Natale\s+Gratuito · Nessun requisito EXP/);
+    }
+    assert.deepEqual(await source.evaluate(() => window.__swStore.studywingAchievements), state);
+    assert.deepEqual(await source.evaluate(() => window.__swStore.gamingCosmetics), cosmetics);
+    assert.equal(await floating.evaluate(() => document.documentElement.hasAttribute('data-extension-theme')), false);
+    assert.equal(await floating.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.equal(await floating.locator('.launcher').evaluate(node => getComputedStyle(node).transitionDuration), '0s');
+
+    const name = `${appearance}-${size}-${lang}`;
+    if (size === 'medium') {
+      await capturePopup(popup, `${output}/preferences-main-${name}.png`);
+      await floatingChoice.scrollIntoViewIfNeeded();
+      await floating.locator('.panel').screenshot({ path: `${output}/preferences-floating-${name}.png` });
+      await floating.locator('.launcher').screenshot({ path: `${output}/launcher-${name}.png` });
+      await popup.bringToFront();
+      await popup.keyboard.press('Tab');
+      await popupChoice.focus();
+      const focus = await popupChoice.evaluate(input => getComputedStyle(input).outlineStyle);
+      assert.equal(focus, 'solid');
+    }
+    await popup.locator('#courseTab').click();
+    await floating.locator('[data-tab="course"]').click();
+    for (const [page, selector] of [[popup, '#courseCompletion'], [floating, '[data-role="course-completion"]']]) {
+      await page.locator(selector).evaluate(node => { node.open = true; });
+      const clipped = await page.locator(page === popup ? '.container' : '.panel').evaluate(root =>
+        [...root.querySelectorAll('button, summary, h2, .ux-format')].filter(node => node.getClientRects().length &&
+          node.scrollWidth > node.clientWidth + 2).map(node => node.textContent.trim()));
+      assert.deepEqual(clipped, [], `${name} controls and titles fit`);
+    }
+    await capturePopup(popup, `${output}/main-${name}.png`);
+    await floating.locator('.panel').screenshot({ path: `${output}/floating-${name}.png` });
+
+    if (size === 'medium' && appearance === 'dark') {
+      await popup.locator('#preferencesTab').click();
+      await popup.locator('.about-link').click();
+      await popup.locator('#openWhatsNewFromAbout').click();
+      await popup.locator('.whats-new-dialog').screenshot({ path: `${output}/news-main-${name}.png` });
+      await floating.locator('[data-tab="preferences"]').click();
+      await floating.locator('[data-action="toggle-project-info"]').click();
+      await floating.locator('.project-news > summary').click();
+      await floating.locator('.project-news > summary').scrollIntoViewIfNeeded();
+      await floating.locator('.panel').screenshot({ path: `${output}/news-floating-${name}.png` });
+      await popup.reload();
+      await popup.waitForFunction(() => document.documentElement.dataset.extensionTheme === 'christmas');
+      assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'christmas');
+      const game = await context.newPage();
+      await game.goto(base + 'pausa/index.html');
+      await game.waitForFunction(() => document.documentElement.dataset.extensionTheme === 'christmas' &&
+        document.documentElement.dataset.theme === 'dark');
+      await game.getByRole('button', { name: 'Start', exact: true }).click();
+      assert.equal(await game.locator('#overlay').isHidden(), true);
+      await preferences(popup, false);
+      await popup.locator('input[name="themePreference"][value="system"]').check();
+      for (const [page, selector, attribute] of [[popup, 'html', 'data-studywing-theme'],
+        [floating, host, 'data-studywing-theme'], [game, 'html', 'data-theme']]) {
+        for (const colorScheme of ['dark', 'light']) {
+          await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+          await page.locator(`${selector}[${attribute}="${colorScheme}"]`).waitFor({ state: 'attached' });
+        }
+      }
+      assert.equal(await game.locator('#overlay').isHidden(), true);
+      await popup.locator('input[name="visualStyle"][value="gaming"]').check();
+      assert.equal(await floatingRoot.getAttribute('data-visual-style'), 'gaming');
+      assert.equal(await floatingRoot.getAttribute('data-bar-style'), 'parchment');
+      await preferences(floating, true);
+      await floatingChoice.check();
+      assert.equal(await mainRoot.getAttribute('data-visual-style'), 'standard');
+      assert.equal(await popup.evaluate(() => window.__swStore.visualStyle), 'gaming');
+      await set({ extensionTheme: 'invalid' });
+      assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'gaming');
+      await floating.locator('input[name="studywing-visual-style"][value="standard"]').check();
+      assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'standard');
+      assert.equal(await popup.evaluate(() => window.__swStore.extensionTheme), null);
+      assert.deepEqual(await popup.evaluate(() => window.__swStore.studywingAchievements), state);
+      assert.deepEqual(await popup.evaluate(() => window.__swStore.gamingCosmetics), cosmetics);
+    }
+    await context.close();
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log('PASS: Christmas light/dark, three sizes, IT/EN, contrast, synchronized selection, system appearance, fallback, and preserved Gaming data');
+}
+
+
 try {
-  await checkActionAnimation();
-  if (!process.argv.includes('--animation-only')) await checkMenuUx();
+  if (process.argv.includes('--christmas-only')) await checkChristmasThemes();
+  else {
+    await checkActionAnimation();
+    if (!process.argv.includes('--animation-only')) await checkMenuUx();
+  }
 } finally {
   await browser.close();
 }

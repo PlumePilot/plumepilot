@@ -183,23 +183,27 @@
     return globalThis.PlumePilotThemes.normalizeAppearance(value);
   }
 
-  function applyTheme() {
-    const active = globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches);
-    const theme = active.appearance;
-    if (host) host.dataset.extensionTheme = active.id;
-    if (host) host.dataset.studywingTheme = theme;
-    if (progressOverlayHost) progressOverlayHost.dataset.theme = theme;
+  function activeTheme() {
+    return globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches);
   }
 
-  function normalizeVisualStyle(value) {
-    return globalThis.PlumePilotThemes.normalizeStyle(value);
+  function applyTheme() {
+    const { id, appearance } = activeTheme();
+    if (host) {
+      host.dataset.extensionTheme = id;
+      host.dataset.studywingTheme = appearance;
+    }
+    if (progressOverlayHost) {
+      progressOverlayHost.dataset.extensionTheme = id;
+      progressOverlayHost.dataset.theme = appearance;
+    }
   }
 
   function canPlayMascotIdle() {
     return Boolean(
       ui &&
       host?.isConnected &&
-      normalizeVisualStyle(settings.visualStyle) === "gaming" &&
+      activeTheme().style === "gaming" &&
       document.visibilityState === "visible" &&
       !reducedMotion.matches &&
       !dragState,
@@ -207,7 +211,7 @@
   }
 
   const actionAnimations = menuUx.createActionAnimations(() =>
-    ui && normalizeVisualStyle(settings.visualStyle) === "gaming" && !reducedMotion.matches);
+    ui && activeTheme().style === "gaming" && !reducedMotion.matches);
 
   function scheduleMascotIdle() {
     clearTimeout(mascotIdleTimer);
@@ -231,7 +235,7 @@
   }
 
   function applyVisualStyle() {
-    const visualStyle = normalizeVisualStyle(settings.visualStyle);
+    const visualStyle = activeTheme().style;
     if (visualStyle === "gaming") menuUx.ensureGamingFont(document,
       chrome.runtime.getURL("assets/fonts/pixelify-sans-latin.ttf")).then(loaded => {
         if (loaded) placePanel();
@@ -303,10 +307,6 @@
       : "bottom";
   }
 
-  function resolvedTheme() {
-    return globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches).appearance;
-  }
-
   function currentCourseProgress() {
     const courseCode = currentCourseCode();
     const ready =
@@ -342,9 +342,8 @@
     progressOverlayHost = document.createElement("div");
     progressOverlayHost.id = PROGRESS_OVERLAY_HOST_ID;
     progressOverlayHost.dataset.plumepilotExtension = extensionId;
-    progressOverlayHost.dataset.visualStyle = normalizeVisualStyle(
-      settings.visualStyle,
-    );
+    progressOverlayHost.dataset.visualStyle = activeTheme().style;
+    applyTheme();
     const shadow = progressOverlayHost.attachShadow({ mode: "closed" });
     shadow.innerHTML = `
       <style>
@@ -580,6 +579,7 @@
           .exp-feedback.is-playing { animation: none; opacity: 0; }
         }
       </style>
+      <style data-role="shared-menu-styles"></style>
       <div class="bar" data-role="bar" data-position="bottom" hidden>
         <div class="track"><span class="fill" data-role="fill"></span></div>
         <span class="threshold" data-role="threshold" title="Soglia del 70%" hidden></span>
@@ -592,6 +592,7 @@
       </div>`;
     language?.localizeMarkup(shadow);
     hydrateShadowPlaceholders(shadow, { __PP_PIXEL_FONT__: pixelFontUrl });
+    loadMenuStyles(shadow);
     document.documentElement.appendChild(progressOverlayHost);
     applyCosmetics();
     progressOverlayUi = {
@@ -619,7 +620,6 @@
     if (!showBar && !progressOverlayUi) return;
     ensureProgressOverlay();
     if (!progressOverlayUi) return;
-    progressOverlayHost.dataset.theme = resolvedTheme();
     progressOverlayUi.bar.hidden = !showBar;
     if (showBar) {
       const position = normalizedCourseProgressPosition(
@@ -650,7 +650,7 @@
     if (progressOverlayExpTimer || !progressOverlayExpQueue.length) return;
     const progress = currentCourseProgress();
     if (
-      normalizeVisualStyle(settings.visualStyle) !== "gaming" ||
+      activeTheme().style !== "gaming" ||
       settings.courseProgressOverlayEnabled !== true ||
       !progress.ready ||
       reducedMotion.matches
@@ -978,7 +978,7 @@
   ) {
     if (!ui) return;
     const achievementsAvailable =
-      normalizeVisualStyle(settings.visualStyle) === "gaming";
+      activeTheme().style === "gaming";
     const selectedTab =
       requestedTab === "preferences"
         ? "preferences"
@@ -1027,12 +1027,12 @@
   }
 
   function claimFloatingAchievement(achievementId) {
-    if (normalizeVisualStyle(settings.visualStyle) !== "gaming") return;
+    if (activeTheme().style !== "gaming") return;
     runtimeMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId }).then(
       (result) => {
         if (
           result?.accepted &&
-          normalizeVisualStyle(settings.visualStyle) === "gaming"
+          activeTheme().style === "gaming"
         )
           showFloatingAchievementFeedback(
             t`Traguardo completato: ${localized(result.achievement.title)} · +${result.awardedExp} EXP`,
@@ -1042,7 +1042,7 @@
   }
 
   function claimEnabledGamingAchievements() {
-    if (normalizeVisualStyle(settings.visualStyle) !== "gaming") return;
+    if (activeTheme().style !== "gaming") return;
     if (settings.enabled !== false)
       claimFloatingAchievement("discover-autoplay");
     if (settings.floatingMenuEnabled === true)
@@ -1313,15 +1313,9 @@
       settings.autoplayStopAt70Enabled !== true ||
       !thresholdReached ||
       courseScopedValue(settings.autoplayStopAt70BypassedCourses, currentCode) === true;
-    const positionLabels = {
-      top: "sopra",
-      bottom: "sotto",
-      left: t`a sinistra`,
-      right: t`a destra`,
-    };
     const progressSummary = [];
     if (settings.courseProgressOverlayEnabled === true) {
-      progressSummary.push(t`Barra ${positionLabels[progressPosition]}`);
+      progressSummary.push(menuUx.courseProgressPositionLabel(progressPosition));
     }
     if (settings.courseProgressThresholdEnabled === true)
       progressSummary.push(t`avviso 70%`);
@@ -1336,13 +1330,13 @@
 
   function renderPreferences() {
     if (!ui) return;
-    const visualStyle = normalizeVisualStyle(settings.visualStyle);
+    const selection = activeTheme().id;
     const theme = normalizeTheme(settings.themePreference);
     const menuSize = normalizeMenuSize(settings.menuSize);
     const playbackRecovery =
       settings.playbackErrorRecovery === "manual" ? "manual" : "automatic";
     for (const radio of ui.visualStyleRadios)
-      radio.checked = radio.value === visualStyle;
+      radio.checked = radio.value === selection;
     for (const radio of ui.themePreferenceRadios)
       radio.checked = radio.value === theme;
     for (const radio of ui.menuSizeRadios)
@@ -1564,7 +1558,7 @@
       lastCommissionOnlyPage !== commissionOnlyPage;
     const enabled = settings.commissionCheckEnabled === true;
     const achievementsEnabled =
-      normalizeVisualStyle(settings.visualStyle) === "gaming";
+      activeTheme().style === "gaming";
     ui.courseTab.hidden = false;
     ui.examsTab.hidden = false;
     ui.achievementsTab.hidden = !achievementsEnabled;
@@ -2107,6 +2101,13 @@
     ui.layoutEditor?.render(settings.floatingMenuLayout);
   }
 
+  function loadMenuStyles(shadow) {
+    return menuUx.loadSharedStyles(shadow.querySelector('[data-role="shared-menu-styles"]'),
+      chrome.runtime.getURL("menu-ux.css")).catch(error => {
+        console.warn("[PlumePilot] Shared menu styles could not be loaded", error);
+      });
+  }
+
   function createMenu() {
     if (host || !document.documentElement) return;
 
@@ -2183,6 +2184,8 @@
           font-display: swap;
         }
         :host {
+          --sw-xmas-mascot-light: url("__PP_MASCOT_LOGO_LIGHT__");
+          --sw-xmas-mascot-dark: url("__PP_MASCOT_LOGO_DARK__");
           --sw-text: #1f2937;
           --sw-panel: #ffffff;
           --sw-border: #d9d1ed;
@@ -4051,8 +4054,12 @@
                 <div class="preference-options" data-columns="2">
                   <label><input type="radio" name="studywing-visual-style" value="standard"> <span>Standard</span></label>
                   <label><input type="radio" name="studywing-visual-style" value="gaming"> <span>Gaming</span></label>
+                  <label class="christmas-choice"><input type="radio" name="studywing-visual-style" value="christmas">
+                    <span class="christmas-choice-copy"><span>Natale</span><small>Gratuito · Nessun requisito EXP</small></span>
+                    <span class="christmas-swatches" aria-hidden="true"><i></i><i></i></span>
+                  </label>
                 </div>
-                <p class="preference-hint">Lo stile Gaming è solo estetico e può essere combinato con ogni tema.</p>
+                <p class="preference-hint">Ogni stile segue il tema Sistema, Chiaro o Scuro. Ritrovi le tue ricompense quando torni a Gaming.</p>
               </fieldset>
               <fieldset class="preference-group" aria-labelledby="studywing-floating-theme-heading">
                 <div id="studywing-floating-theme-heading" class="preference-group-heading">Tema</div>
@@ -4144,10 +4151,7 @@
     });
     shadow.querySelector('[data-role="platform-subtitle"]').textContent = t`Assistente per ${PLATFORM_NAME}`;
 
-    menuUx.loadSharedStyles(shadow.querySelector('[data-role="shared-menu-styles"]'),
-      chrome.runtime.getURL("menu-ux.css")).then(() => placePanel()).catch(error => {
-        console.warn("[PlumePilot] Shared menu styles could not be loaded", error);
-      });
+    loadMenuStyles(shadow).then(placePanel);
     document.documentElement.appendChild(host);
     ui = {
       body: shadow.querySelector(".body"),
@@ -4484,8 +4488,11 @@
     });
     for (const radio of ui.visualStyleRadios)
       radio.addEventListener("change", () => {
-        if (radio.checked)
-          writeSetting("visualStyle", normalizeVisualStyle(radio.value));
+        if (!radio.checked) return;
+        const preferences = globalThis.PlumePilotThemes.selectionPreferences(radio.value);
+        if (preferences) chrome.storage.local.set(preferences, () => {
+          if (chrome.runtime.lastError) renderPreferences();
+        });
       });
     for (const radio of ui.themePreferenceRadios)
       radio.addEventListener("change", () => {
@@ -4884,19 +4891,20 @@
     }
     if (changes.floatingMenuEnabled || changes.commissionCheckEnabled)
       scheduleVisibilityCheck();
-    if (changes.visualStyle || changes.themePreference || changes.extensionTheme) actionAnimations.clear();
-    if (changes.visualStyle) {
+    const themeSelectionChanged = changes.visualStyle || changes.extensionTheme;
+    if (themeSelectionChanged || changes.themePreference) actionAnimations.clear();
+    if (themeSelectionChanged) {
       clearCommissionAlert();
       clearProgressOverlayExp();
       hideAchievementFeedback();
       applyVisualStyle();
       claimEnabledGamingAchievements();
     }
-    if (changes.themePreference || changes.extensionTheme || changes.visualStyle || changes.studywingAchievements) applyTheme();
+    if (themeSelectionChanged || changes.themePreference || changes.studywingAchievements) applyTheme();
     if (changes.pegasoContinuousFullscreen) renderContinuousFullscreen();
     if (changes.menuSize) applyMenuSize();
     if (
-      changes.visualStyle ||
+      themeSelectionChanged ||
       changes.themePreference ||
       changes.menuSize ||
       changes.playbackErrorRecovery ||
@@ -4905,7 +4913,7 @@
       changes.notificationVolume
     )
       renderPreferences();
-    if (changes.visualStyle) renderCommissionExams();
+    if (themeSelectionChanged) renderCommissionExams();
     if (changes.studywingAchievements) renderAchievements();
     if (changes.gamingCosmetics) {
       applyCosmetics();

@@ -8,7 +8,7 @@
 
   function applyTheme() {
     const active = globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches);
-    const visualStyle = globalThis.PlumePilotThemes.normalizeStyle(settings[VISUAL_STYLE_KEY]);
+    const visualStyle = active.style;
     document.documentElement.dataset.studywingTheme = active.appearance;
     document.documentElement.dataset.extensionTheme = active.id;
     document.documentElement.dataset.visualStyle = visualStyle;

@@ -4,6 +4,7 @@
   const THEMES = Object.freeze([
     Object.freeze({ id: "standard", style: "standard", availability: "free", labels: Object.freeze({ it: "Standard", en: "Standard" }) }),
     Object.freeze({ id: "gaming", style: "gaming", availability: "free", labels: Object.freeze({ it: "Gaming", en: "Gaming" }) }),
+    Object.freeze({ id: "christmas", style: "standard", availability: "free", labels: Object.freeze({ it: "Natale", en: "Christmas" }) }),
   ]);
 
   function normalizeAppearance(value) {
@@ -33,5 +34,11 @@
     return isAvailable({ availability: "exp", rewardId: `${kind}:${set.id}`, threshold: set[`${kind}Threshold`] }, state);
   }
 
-  globalThis.PlumePilotThemes = Object.freeze({ THEMES, normalizeAppearance, normalizeStyle, isAvailable, resolve, rewardAvailable });
+  function selectionPreferences(id) {
+    if (id === "christmas") return { extensionTheme: id };
+    if (id === "standard" || id === "gaming") return { extensionTheme: null, visualStyle: id };
+    return null;
+  }
+
+  globalThis.PlumePilotThemes = Object.freeze({ THEMES, normalizeAppearance, isAvailable, resolve, rewardAvailable, selectionPreferences });
 })();
