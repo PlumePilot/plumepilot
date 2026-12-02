@@ -206,54 +206,22 @@
     );
   }
 
-  function actionSprites() {
-    return ui
-      ? [
-          ui.turboSprite,
-          ui.objectivesSprite,
-          ui.testCollectionSprite,
-          ui.materialsSprite,
-        ]
-      : [];
-  }
-
-  function controlSprites() {
-    return ui
-      ? [
-          ui.autoplayControlSprite,
-          ui.playbackRecoveryControlSprite,
-          ui.commissionControlSprite,
-          ui.soundNotificationControlSprite,
-        ]
-      : [];
-  }
-
-  function animatedSprites() {
-    return [...actionSprites(), ...controlSprites()];
-  }
-
-  function playActionAnimation(sprite) {
-    if (
-      !ui ||
-      normalizeVisualStyle(settings.visualStyle) !== "gaming" ||
-      reducedMotion.matches
-    )
-      return;
-    sprite.classList.remove("is-playing");
-    void sprite.offsetWidth;
-    sprite.classList.add("is-playing");
-  }
+  const actionAnimations = menuUx.createActionAnimations(() =>
+    ui && normalizeVisualStyle(settings.visualStyle) === "gaming" && !reducedMotion.matches);
 
   function scheduleMascotIdle() {
     clearTimeout(mascotIdleTimer);
     mascotIdleTimer = null;
-    if (!canPlayMascotIdle()) return;
+    if (!canPlayMascotIdle()) {
+      ui?.launcher.classList.remove("mascot-idle-playing");
+      return;
+    }
     const delay =
       MASCOT_IDLE_MIN_DELAY_MS +
       Math.random() * (MASCOT_IDLE_MAX_DELAY_MS - MASCOT_IDLE_MIN_DELAY_MS);
     mascotIdleTimer = setTimeout(() => {
       mascotIdleTimer = null;
-      if (canPlayMascotIdle()) {
+      if (canPlayMascotIdle() && !ui.launcher.matches(":hover")) {
         ui.launcher.classList.remove("mascot-idle-playing");
         void ui.launcher.offsetWidth;
         ui.launcher.classList.add("mascot-idle-playing");
@@ -271,10 +239,6 @@
     if (host) host.dataset.visualStyle = visualStyle;
     if (progressOverlayHost)
       progressOverlayHost.dataset.visualStyle = visualStyle;
-    if (visualStyle !== "gaming") {
-      for (const sprite of animatedSprites())
-        sprite.classList.remove("is-playing");
-    }
     applyCosmetics();
     scheduleMascotIdle();
   }
@@ -731,9 +695,22 @@
 
   function queueProgressOverlayExp(value) {
     const amount = Math.max(0, Math.floor(Number(value) || 0));
-    if (!amount) return;
+    if (!amount || reducedMotion.matches) return;
     progressOverlayExpQueue.push(amount);
     scheduleProgressOverlayExp();
+  }
+
+  function clearProgressOverlayExp() {
+    clearTimeout(progressOverlayExpStartTimer);
+    clearTimeout(progressOverlayExpTimer);
+    progressOverlayExpStartTimer = null;
+    progressOverlayExpTimer = null;
+    progressOverlayExpQueue.length = 0;
+    const feedback = progressOverlayUi?.expFeedback;
+    if (feedback) {
+      feedback.classList.remove("is-playing");
+      feedback.textContent = "";
+    }
   }
 
   function showCourseThresholdToast() {
@@ -1455,7 +1432,7 @@
     ui.activeOperationBanner.textContent = bannerMessage;
     ui.activeOperationBanner.title = isExportCollection ? bannerMessage : "";
     ui.activeOperationBanner.dataset.compact = String(isExportCollection);
-    applyFloatingMenuLayout();
+    menuUx.applyActionLayout(ui.coursePanel, settings.floatingMenuLayout, operation);
 
     if (busy && !isExportCollection) {
       clearTimeout(feedbackTimer);
@@ -1572,6 +1549,12 @@
     return item;
   }
 
+  function clearCommissionAlert() {
+    clearTimeout(notificationTimer);
+    notificationTimer = null;
+    ui?.launcher.classList.remove("commission-alert");
+  }
+
   function renderCommissionExams() {
     if (!ui) return;
     const commissionOnlyPage = isCommissionOnlyPage();
@@ -1624,7 +1607,7 @@
       unseenIds.length > 9 ? "9+" : String(unseenIds.length || "!");
 
     const unseenAlertSignature = JSON.stringify(
-      unseenIds.map((examKey) => {
+      [...unseenSet].sort().map((examKey) => {
         const exam = allExams.find(
           (candidate) => commissionExamKey(candidate) === examKey,
         );
@@ -1638,19 +1621,15 @@
     );
     if (
       unseenIds.length > 0 &&
-      unseenAlertSignature !== lastUnseenAlertSignature
+      unseenAlertSignature !== lastUnseenAlertSignature &&
+      !reducedMotion.matches
     ) {
-      clearTimeout(notificationTimer);
-      ui.launcher.classList.remove("commission-alert");
+      clearCommissionAlert();
       void ui.launcher.offsetWidth;
       ui.launcher.classList.add("commission-alert");
-      notificationTimer = setTimeout(
-        () => ui?.launcher.classList.remove("commission-alert"),
-        2300,
-      );
+      notificationTimer = setTimeout(clearCommissionAlert, 2300);
     }
-    if (unseenIds.length === 0)
-      ui.launcher.classList.remove("commission-alert");
+    if (unseenIds.length === 0) clearCommissionAlert();
     lastUnseenAlertSignature = unseenAlertSignature;
 
     ui.commissionList.replaceChildren();
@@ -1724,6 +1703,7 @@
   function closePanel() {
     if (!ui || ui.panel.hidden) return;
     ui.panel.hidden = true;
+    actionAnimations.clear();
     hideAchievementFeedback();
     ui.launcher.setAttribute("aria-expanded", "false");
     ui.launcher.title = t`Clicca per aprire PlumePilot · Trascina per spostare`;
@@ -1936,6 +1916,7 @@
   }
 
   async function toggleTurboTests() {
+    const sprite = ui.turboSprite;
     const operation = settings.pegasoActiveOperation;
     const stopping = operation?.kind === "turbo";
 
@@ -1974,7 +1955,7 @@
       return;
     }
 
-    playActionAnimation(ui.turboSprite);
+    actionAnimations.expectStart(acquired.operation.id, sprite);
     window.postMessage(
       {
         type: "PEGASO_TURBO_TESTS_COMMAND",
@@ -1986,6 +1967,7 @@
   }
 
   async function toggleObjectives() {
+    const sprite = ui.objectivesSprite;
     const operation = settings.pegasoActiveOperation;
     const stopping = operation?.kind === "objectives";
     if (stopping) {
@@ -2022,7 +2004,7 @@
       }
       return;
     }
-    playActionAnimation(ui.objectivesSprite);
+    actionAnimations.expectStart(acquired.operation.id, sprite, "objectives-arrow");
     window.postMessage(
       {
         type: "PEGASO_OBJECTIVES_COMMAND",
@@ -2034,6 +2016,7 @@
   }
 
   async function toggleTestExport() {
+    const sprite = ui.testCollectionSprite;
     const operation = settings.pegasoActiveOperation;
     const collecting =
       operation?.kind === "tests" && operation.phase === "collecting";
@@ -2061,11 +2044,12 @@
         );
       }
     } else {
-      playActionAnimation(ui.testCollectionSprite);
+      actionAnimations.play(sprite);
     }
   }
 
   async function startMaterialsExport() {
+    const sprite = ui.materialsSprite;
     setFeedback(t`Avvio della raccolta delle dispense…`);
     ui.materials.disabled = true;
     const response = await runtimeMessage({
@@ -2085,7 +2069,7 @@
         );
       }
     } else {
-      playActionAnimation(ui.materialsSprite);
+      actionAnimations.play(sprite);
     }
   }
 
@@ -4415,15 +4399,12 @@
     ui.launcher.addEventListener("pointermove", moveLauncher);
     ui.launcher.addEventListener("pointerup", endLauncherDrag);
     ui.launcher.addEventListener("pointercancel", endLauncherDrag);
-    ui.launcher.addEventListener("animationend", (event) => {
+    const finishMascotIdle = (event) => {
       if (event.animationName === "mascot-idle")
-        ui.launcher.classList.remove("mascot-idle-playing");
-    });
-    for (const sprite of animatedSprites()) {
-      sprite.addEventListener("animationend", () =>
-        sprite.classList.remove("is-playing"),
-      );
-    }
+        event.currentTarget.classList.remove("mascot-idle-playing");
+    };
+    ui.launcher.addEventListener("animationend", finishMascotIdle);
+    ui.launcher.addEventListener("animationcancel", finishMascotIdle);
     ui.close.addEventListener("click", () => {
       closePanel();
       ui.launcher.focus();
@@ -4498,7 +4479,7 @@
     ui.commissionEnabled.addEventListener("change", () => {
       writeSetting("commissionCheckEnabled", ui.commissionEnabled.checked);
       if (!ui.commissionEnabled.checked) return;
-      playActionAnimation(ui.commissionControlSprite);
+      actionAnimations.play(ui.commissionControlSprite);
       claimFloatingAchievement("enable-commission-check");
     });
     for (const radio of ui.visualStyleRadios)
@@ -4523,11 +4504,11 @@
           "playbackErrorRecovery",
           radio.value === "manual" ? "manual" : "automatic",
         );
-        playActionAnimation(ui.playbackRecoveryControlSprite);
+        actionAnimations.play(ui.playbackRecoveryControlSprite);
       });
     ui.soundNotificationsEnabled.addEventListener("change", () => {
       writeSetting("soundNotificationsEnabled", ui.soundNotificationsEnabled.checked);
-      if (ui.soundNotificationsEnabled.checked) playActionAnimation(ui.soundNotificationControlSprite);
+      if (ui.soundNotificationsEnabled.checked) actionAnimations.play(ui.soundNotificationControlSprite);
     });
     ui.notificationSound.addEventListener("change", () => writeSetting("notificationSound", soundApi.normalizeSound(ui.notificationSound.value)));
     ui.notificationVolume.addEventListener("input", () => {
@@ -4546,7 +4527,7 @@
     });
     ui.enabled.addEventListener("change", () => {
       writeSetting("enabled", ui.enabled.checked);
-      if (ui.enabled.checked) playActionAnimation(ui.autoplayControlSprite);
+      if (ui.enabled.checked) actionAnimations.play(ui.autoplayControlSprite);
       if (ui.enabled.checked) claimFloatingAchievement("discover-autoplay");
     });
     menuUx.bindExpansionScroll(shadow, ui.body, placePanel);
@@ -4739,9 +4720,10 @@
   }
 
   function removeMenu() {
+    actionAnimations.clear();
     hideAchievementFeedback();
     clearTimeout(feedbackTimer);
-    clearTimeout(notificationTimer);
+    clearCommissionAlert();
     clearTimeout(mascotIdleTimer);
     mascotIdleTimer = null;
     dragState = null;
@@ -4902,7 +4884,10 @@
     }
     if (changes.floatingMenuEnabled || changes.commissionCheckEnabled)
       scheduleVisibilityCheck();
+    if (changes.visualStyle || changes.themePreference || changes.extensionTheme) actionAnimations.clear();
     if (changes.visualStyle) {
+      clearCommissionAlert();
+      clearProgressOverlayExp();
       hideAchievementFeedback();
       applyVisualStyle();
       claimEnabledGamingAchievements();
@@ -4959,7 +4944,10 @@
       renderSettings();
       renderCourseProgress();
     }
-    if (changes.pegasoActiveOperation) renderOperation();
+    if (changes.pegasoActiveOperation) {
+      renderOperation();
+      actionAnimations.operationChanged(changes.pegasoActiveOperation);
+    }
     if (changes.studywingLastNotification) {
       lastNotification = settings.studywingLastNotification || null;
       renderLastNotification();
@@ -5025,13 +5013,16 @@
   });
 
   systemTheme.addEventListener("change", () => {
-    if (normalizeTheme(settings.themePreference) === "system") applyTheme();
+    if (normalizeTheme(settings.themePreference) === "system") {
+      actionAnimations.clear();
+      applyTheme();
+    }
   });
   reducedMotion.addEventListener("change", () => {
     if (reducedMotion.matches) {
-      ui?.launcher.classList.remove("mascot-idle-playing");
-      for (const sprite of animatedSprites())
-        sprite.classList.remove("is-playing");
+      actionAnimations.clear();
+      clearCommissionAlert();
+      clearProgressOverlayExp();
     }
     scheduleMascotIdle();
   });

@@ -17,13 +17,13 @@ const browser=await chromium.launch({executablePath:browserPath,headless:true,ar
 const errors=[];
 const contexts=[];
 
-async function pair(style='standard',size='medium',theme='light',platform='pegaso') {
+async function pair(style='standard',size='medium',theme='light',platform='pegaso',reducedMotion='reduce') {
   const courseKey=`${platform}:COURSE`;
   let stored={enabled:true,stopAtTests:false,autoCompleteTests:false,visualStyle:style,menuSize:size,themePreference:theme,
     floatingMenuEnabled:true,autoplayChapterLimitEnabled:false,autoplayChapterLimits:{[courseKey]:3},
     autoplayChapterLimitStatuses:{[courseKey]:{courseCode:'COURSE',platformId:platform,limit:3,maximum:12,completed:0,enabled:false,reached:false}},
     autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false};
-  const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce'});
+  const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
   await context.route(base+'**',async route=>{
     const file=path.join(root,new URL(route.request().url()).pathname);
@@ -48,6 +48,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     const courseKey=`${platform}:COURSE`;
     window.__swStore=stored;
     window.__commands=[];
+    let nextOperationId = 0;
     const changeListeners=[],messageListeners=[];
     const status=()=>window.__swStore.autoplayChapterLimitStatuses?.[courseKey];
     const progress=()=>({courseCode:'COURSE',platformId:platform,available:true,percent:43});
@@ -68,6 +69,10 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     };
     const response=message=>{
       window.__commands.push(message);
+      if (message.type === 'PEGASO_ACQUIRE_OPERATION') {
+        if (window.__rejectOperation) return {accepted:false, reason:'Fixture rejection'};
+        return {accepted:true, operation:{id:`fixture-${++nextOperationId}`, kind:message.kind, phase:'running'}};
+      }
       if(message.type==='PEGASO_GET_OPERATION')return {accepted:true,operation:window.__swStore.pegasoActiveOperation||null};
       if(message.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')return {accepted:true,status:status()};
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
@@ -82,6 +87,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       sendMessage(_id,message,options,cb){if(typeof options==='function')cb=options;queueMicrotask(()=>cb?.(response(message)));},create(){}},windows:{create(){}}};
     window.addEventListener('message',event=>{
       if(event.source!==window)return;
+      if (event.data?.type === 'PEGASO_OBJECTIVES_COMMAND') window.__commands.push(event.data);
       if(event.data?.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')window.postMessage({type:'PEGASO_CHAPTER_LIMIT_STATUS',status:status()},'*');
       if(event.data?.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')window.postMessage({type:'PEGASO_COURSE_PROGRESS_STATUS',status:progress()},'*');
     });
@@ -91,7 +97,8 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
   },{base,manifest,stored,platform});
   const popup=await context.newPage();await popup.setViewportSize({width:500,height:600});await popup.goto(base+'popup.html');
   const floating=await context.newPage();await floating.goto(`https://lms.${platform}.multiversity.click/videolezioni/COURSE`);
-  for(const script of ['theme-catalogue.js','commission-state.js','achievements.js','sound-settings.js','store-links.js','floating-menu-layout.js','menu-ux.js','floating-menu.js']) await floating.addScriptTag({url:base+script});
+  const isolatedScripts = manifest.content_scripts.find(entry => entry.js.includes('floating-menu.js')).js;
+  for (const script of isolatedScripts) await floating.addScriptTag({url:base+script});
   await floating.locator('#studywing-floating-menu-host .launcher').click();
   await popup.locator('#courseProgressValue').filter({hasText:'43%'}).waitFor();
   await floating.locator('[data-role="course-progress-value"]').filter({hasText:'43%'}).waitFor();
@@ -168,7 +175,132 @@ async function capturePopup(page, filename) {
   await page.setViewportSize(viewport);
 }
 
-try {
+async function checkActionAnimation() {
+  const { popup, floating, context, set } = await pair('gaming', 'medium', 'light', 'pegaso', 'no-preference');
+  const failures = [];
+  for (const [page, selector] of [[popup, '#completeObjectives'], [floating, '[data-action="objectives"]']]) {
+    await page.bringToFront();
+    const group = page.locator('[data-menu-group="completion"]');
+    await group.evaluate(group => { group.parentElement.open = true; });
+    const button = page.locator(selector);
+    const sprite = button.locator('.objectives-sprite');
+    await sprite.evaluate(sprite => {
+      window.__sprite = sprite;
+      window.__spriteEvents = [];
+      window.__layoutMoves = 0;
+      const observer = new MutationObserver(records => { window.__layoutMoves += records.length; });
+      observer.observe(sprite.closest('[data-menu-item]').parentElement, { childList: true });
+      for (const type of ['animationstart', 'animationend', 'animationcancel']) {
+        sprite.addEventListener(type, event => {
+          if (event.animationName === 'objectives-arrow') window.__spriteEvents.push(type);
+        });
+      }
+    });
+    const events = () => page.evaluate(() => window.__spriteEvents);
+    const settle = () => page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const checkNoAction = async expected => {
+      await settle();
+      assert.deepEqual(await events(), expected, selector);
+      assert.equal(await sprite.evaluate(node => node.classList.contains('is-playing')), false);
+    };
+    const start = async () => {
+      await page.evaluate(() => { window.__commands.length = 0; });
+      await button.click();
+      const command = await page.waitForFunction(() => window.__commands.find(message =>
+        message.type === 'PEGASO_OBJECTIVES_COMMAND' && message.action === 'start'));
+      const { operationId: id } = await command.jsonValue();
+      const operation = { id, kind: 'objectives', phase: 'running', message: 'Acquired' };
+      await set({ pegasoActiveOperation: operation });
+      return operation;
+    };
+    const confirm = operation => set({ pegasoActiveOperation: { ...operation, message: 'Started' } });
+
+    const operation = await start();
+    await set({ pegasoActiveOperation: operation });
+    await checkNoAction([]);
+    await confirm(operation);
+    await page.waitForFunction(() => window.__spriteEvents.includes('animationstart'));
+    await button.focus();
+    await sprite.evaluate(sprite => {
+      window.__initialAnimation = sprite.getAnimations().find(animation => animation.animationName === 'objectives-arrow');
+      window.__initialAnimation.pause();
+      window.__layoutMoves = 0;
+    });
+    await set({ pegasoActiveOperation: { ...operation, message: 'Objective 2' } });
+    await set({ pegasoActiveOperation: { ...operation, message: 'Objective 2' } });
+    const afterProgress = await sprite.evaluate(sprite => ({
+      sameSprite: sprite === window.__sprite,
+      sameAnimation: sprite.getAnimations().includes(window.__initialAnimation),
+      focused: sprite.closest('button') === sprite.getRootNode().activeElement,
+      layoutMoves: window.__layoutMoves,
+    }));
+    if (!afterProgress.sameSprite || !afterProgress.sameAnimation || !afterProgress.focused || afterProgress.layoutMoves) {
+      failures.push({ selector, afterProgress });
+      await set({ pegasoActiveOperation: null });
+      continue;
+    }
+    await page.evaluate(() => window.__initialAnimation.play());
+    await page.waitForFunction(() => window.__spriteEvents.includes('animationend'));
+    await set({ pegasoActiveOperation: { ...operation, message: 'Objective 3' } });
+    await set({ pegasoActiveOperation: null });
+    const completed = ['animationstart', 'animationend'];
+    await checkNoAction(completed);
+
+    const rejected = await start();
+    await set({ pegasoActiveOperation: null });
+    await checkNoAction(completed);
+    assert.notEqual(rejected.id, operation.id);
+    await page.evaluate(() => { window.__commands.length = 0; window.__rejectOperation = true; });
+    await button.click();
+    await page.waitForFunction(() => window.__commands.some(message => message.type === 'PEGASO_ACQUIRE_OPERATION'));
+    await button.waitFor({ state: 'visible' });
+    assert.equal(await button.isEnabled(), true);
+    await checkNoAction(completed);
+    await page.evaluate(() => { window.__rejectOperation = false; });
+
+    const subsequent = await start();
+    await confirm(subsequent);
+    await page.waitForFunction(() => window.__spriteEvents.filter(type => type === 'animationstart').length === 2);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => window.__spriteEvents.includes('animationcancel'));
+    await set({ pegasoActiveOperation: null });
+    const interrupted = [...completed, 'animationstart', 'animationcancel'];
+    const reduced = await start();
+    await confirm(reduced);
+    await checkNoAction(interrupted);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await set({ pegasoActiveOperation: { ...reduced, phase: 'stopping' } });
+    await set({ pegasoActiveOperation: null });
+    await checkNoAction(interrupted);
+
+    const turbo = group.locator('[data-menu-item="complete-tests"] button').first();
+    await turbo.focus();
+    const hiddenLayout = { version: 1, items: [
+      { id: 'complete-objectives', visible: false }, { id: 'complete-tests', visible: true },
+    ] };
+    await set({ floatingMenuLayout: hiddenLayout });
+    assert.deepEqual(await group.locator('[data-menu-item]').evaluateAll(nodes => nodes.map(node => node.dataset.menuItem)),
+      ['complete-objectives', 'complete-tests']);
+    assert.equal(await turbo.evaluate(node => node.getRootNode().activeElement === node), true);
+    assert.equal(await button.isVisible(), false);
+    await set({ pegasoActiveOperation: { ...operation, id: 'other-menu', message: 'Already running' } });
+    assert.equal(await button.isVisible(), true);
+    assert.equal(await button.isEnabled(), true);
+    await button.click();
+    await page.waitForFunction(() => window.__commands.some(message =>
+      message.type === 'PEGASO_OBJECTIVES_COMMAND' && message.action === 'stop'));
+    await set({ pegasoActiveOperation: null, floatingMenuLayout: null });
+    await checkNoAction(interrupted);
+    await page.mouse.move(0, 0);
+  }
+  await context.close();
+  assert.deepEqual(failures, [], 'progress must preserve the animation and focus in both menus');
+  assert.deepEqual(errors, []);
+  console.log('PASS: both menus preserve sprite animation and focus across progress, replay only on subsequent accepted starts, and support cancellation, rejection and reduced motion');
+}
+
+async function checkMenuUx() {
   const {popup,floating,set}=await pair();
   assert.deepEqual(await popup.locator('[role="tab"]:visible').evaluateAll(e=>e.map(x=>x.innerText)),['Corso','Esami','Preferenze']);
   assert.deepEqual((await floating.locator('.menu-tab:visible').evaluateAll(e=>e.map(x=>x.innerText))).map(s=>s.trim()),['Corso','Esami','Preferenze']);
@@ -305,6 +437,11 @@ try {
   await expanded.context.close();
   assert.deepEqual(errors,[],'no runtime exceptions');
   console.log('PASS: 12 theme/style/size combinations, matching typography and checkbox accents, expansion scrolling, all three platform fixtures, no runtime errors');
+}
+
+try {
+  await checkActionAnimation();
+  if (!process.argv.includes('--animation-only')) await checkMenuUx();
 } finally {
   await browser.close();
 }

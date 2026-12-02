@@ -156,18 +156,89 @@
     const layout = layoutApi.normalizeLayout(value);
     const activeItem = operationItems[operation?.kind];
     for (const group of root.querySelectorAll("[data-menu-group]")) {
+      const ordered = [];
       for (const item of layout.items) {
         const node = group.querySelector(`[data-menu-item="${item.id}"]`);
         if (!node) continue;
         // A saved hidden action must never hide its cancellation control.
-        node.hidden = !item.visible && item.id !== activeItem;
-        group.append(node);
+        const hidden = !item.visible && item.id !== activeItem;
+        if (node.hidden !== hidden) node.hidden = hidden;
+        ordered.push(node);
+      }
+      let next = null;
+      for (const node of ordered.reverse()) {
+        if (node.nextElementSibling !== next) {
+          const tree = group.getRootNode();
+          const focused = tree.activeElement;
+          group.insertBefore(node, next);
+          if (node.contains(focused) && focused !== tree.activeElement) {
+            focused.focus({ preventScroll: true });
+          }
+        }
+        next = node;
       }
       const section = group.closest("[data-menu-section]");
-      section.hidden = ![...group.children].some(node => !node.hidden);
-      if (group.dataset.menuGroup === "completion" && ["turbo", "objectives"].includes(operation?.kind))
+      const hidden = ![...group.children].some(node => !node.hidden);
+      if (section.hidden !== hidden) section.hidden = hidden;
+      if (!section.open && group.dataset.menuGroup === "completion" && ["turbo", "objectives"].includes(operation?.kind))
         section.open = true;
     }
+  }
+
+  function createActionAnimations(canPlay) {
+    const playing = new Map();
+    let pendingStart = null;
+
+    function play(sprite, name = "action-six-frames") {
+      if (!canPlay() || !sprite?.isConnected) return;
+      if (sprite.classList.contains("is-playing")) {
+        sprite.classList.remove("is-playing");
+        void sprite.offsetWidth;
+      }
+      sprite.classList.add("is-playing");
+      const animation = sprite.getAnimations().find(candidate => candidate.animationName === name);
+      if (!animation) {
+        playing.delete(sprite);
+        sprite.classList.remove("is-playing");
+        return;
+      }
+      playing.set(sprite, animation);
+      const cleanup = () => {
+        if (playing.get(sprite) !== animation) return;
+        playing.delete(sprite);
+        sprite.classList.remove("is-playing");
+      };
+      animation.finished.then(cleanup, cleanup);
+    }
+
+    function expectStart(operationId, sprite, name) {
+      if (canPlay() && sprite?.isConnected) pendingStart = { operationId, sprite, name };
+    }
+
+    function cancelStart(operationId) {
+      if (pendingStart?.operationId === operationId) pendingStart = null;
+    }
+
+    function operationChanged({ oldValue, newValue }) {
+      if (!pendingStart) return;
+      const { operationId, sprite, name } = pendingStart;
+      if (newValue?.id !== operationId || newValue.phase !== "running") {
+        pendingStart = null;
+      } else if (oldValue?.id === operationId && oldValue.message !== newValue.message) {
+        // Acquisition already writes "running". The first updated status
+        // message confirms the course accepted the start.
+        pendingStart = null;
+        play(sprite, name);
+      }
+    }
+
+    function clear() {
+      pendingStart = null;
+      for (const sprite of playing.keys()) sprite.classList.remove("is-playing");
+      playing.clear();
+    }
+
+    return { play, expectStart, cancelStart, operationChanged, clear };
   }
 
   function bindLayoutEditor(list, reset, onChange) {
@@ -282,5 +353,5 @@
   }
 
   globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, bindCourseNavigation,
-    bindExpansionScroll, loadSharedStyles, ensureGamingFont, applyActionLayout, bindLayoutEditor });
+    bindExpansionScroll, loadSharedStyles, ensureGamingFont, applyActionLayout, createActionAnimations, bindLayoutEditor });
 })();
