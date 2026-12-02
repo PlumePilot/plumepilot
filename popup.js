@@ -293,6 +293,8 @@
   const soundApi = globalThis.PlumePilotSounds;
   const floatingLayoutApi = globalThis.PlumePilotFloatingMenuLayout;
   const menuUx = globalThis.PlumePilotMenuUx;
+  const actionAnimations = menuUx.createActionAnimations(() =>
+    document.documentElement.dataset.visualStyle === "gaming" && !reducedMotion.matches);
   const coursePanel = document.getElementById("coursePanel");
   let menuLayout = floatingLayoutApi.DEFAULT_LAYOUT;
   menuUx.bindExpansionScroll(document, document.scrollingElement);
@@ -920,34 +922,8 @@
         ?.getAttribute("aria-selected") === "true"
     )
       selectPopupTab("courseTab");
-    if (normalized !== "gaming") {
-      for (const sprite of [
-        turboTestsSprite,
-        objectivesSprite,
-        testCollectionSprite,
-        materialsSprite,
-        autoplayControlSprite,
-        floatingMenuControlSprite,
-        commissionControlSprite,
-        playbackRecoveryControlSprite,
-        soundNotificationControlSprite,
-      ]) {
-        sprite.classList.remove("is-playing");
-      }
-    }
     for (const radio of visualStyleRadios)
       radio.checked = radio.value === normalized;
-  }
-
-  function playActionAnimation(sprite) {
-    if (
-      document.documentElement.dataset.visualStyle !== "gaming" ||
-      reducedMotion.matches
-    )
-      return;
-    sprite.classList.remove("is-playing");
-    void sprite.offsetWidth;
-    sprite.classList.add("is-playing");
   }
 
   function normalizeMenuSize(value) {
@@ -1404,8 +1380,11 @@
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes.pegasoActiveOperation)
+    if (changes.visualStyle || changes.themePreference || changes.extensionTheme) actionAnimations.clear();
+    if (changes.pegasoActiveOperation) {
       renderOperation(changes.pegasoActiveOperation.newValue || null);
+      actionAnimations.operationChanged(changes.pegasoActiveOperation);
+    }
     if (changes.enabled) {
       checkbox.checked = changes.enabled.newValue !== false;
       updateStatus(checkbox.checked);
@@ -1528,7 +1507,7 @@
     updateStatus(checkbox.checked);
     updateAutoplayControls();
     chrome.storage.local.set({ enabled: checkbox.checked });
-    if (checkbox.checked) playActionAnimation(autoplayControlSprite);
+    if (checkbox.checked) actionAnimations.play(autoplayControlSprite);
     if (checkbox.checked) claimAchievement("discover-autoplay");
   });
 
@@ -1674,7 +1653,7 @@
       chrome.storage.local.set({
         playbackErrorRecovery: selectedPlaybackErrorRecovery(),
       });
-      playActionAnimation(playbackRecoveryControlSprite);
+      actionAnimations.play(playbackRecoveryControlSprite);
     });
   soundNotificationsEnabledCheckbox.addEventListener("change", () => {
     chrome.storage.local.set({
@@ -1686,7 +1665,7 @@
       notificationVolume: notificationVolumeInput.value,
     });
     if (soundNotificationsEnabledCheckbox.checked)
-      playActionAnimation(soundNotificationControlSprite);
+      actionAnimations.play(soundNotificationControlSprite);
   });
   notificationSoundSelect.addEventListener("change", () =>
     chrome.storage.local.set({
@@ -1735,7 +1714,7 @@
       floatingMenuEnabled: floatingMenuEnabledCheckbox.checked,
     });
     if (floatingMenuEnabledCheckbox.checked)
-      playActionAnimation(floatingMenuControlSprite);
+      actionAnimations.play(floatingMenuControlSprite);
     if (floatingMenuEnabledCheckbox.checked)
       claimAchievement("open-floating-menu");
   });
@@ -1745,7 +1724,7 @@
       commissionCheckEnabled: commissionCheckEnabledCheckbox.checked,
     });
     if (commissionCheckEnabledCheckbox.checked)
-      playActionAnimation(commissionControlSprite);
+      actionAnimations.play(commissionControlSprite);
     if (commissionCheckEnabledCheckbox.checked)
       claimAchievement("enable-commission-check");
   });
@@ -1938,6 +1917,7 @@
         }
         operationId = acquired.operation.id;
       }
+      if (!stopping) actionAnimations.expectStart(operationId, turboTestsSprite);
       chrome.tabs.sendMessage(
         tabId,
         {
@@ -1948,16 +1928,16 @@
         { frameId: 0 },
         async (response) => {
           if (chrome.runtime.lastError || !response?.accepted) {
-            if (!stopping)
+            if (!stopping) {
+              actionAnimations.cancelStart(operationId);
               await runtimeMessage({
                 type: "PEGASO_RELEASE_OPERATION",
                 operationId,
               });
+            }
             turboTestsStatus.textContent =
               t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`;
             turboTestsButton.disabled = false;
-          } else if (!stopping) {
-            playActionAnimation(turboTestsSprite);
           }
         },
       );
@@ -1990,6 +1970,7 @@
         }
         operationId = acquired.operation.id;
       }
+      if (!stopping) actionAnimations.expectStart(operationId, objectivesSprite, "objectives-arrow");
       chrome.tabs.sendMessage(
         tabId,
         {
@@ -2000,53 +1981,27 @@
         { frameId: 0 },
         async (response) => {
           if (chrome.runtime.lastError || !response?.accepted) {
-            if (!stopping)
+            if (!stopping) {
+              actionAnimations.cancelStart(operationId);
               await runtimeMessage({
                 type: "PEGASO_RELEASE_OPERATION",
                 operationId,
               });
+            }
             objectivesStatus.textContent =
               t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`;
             objectivesButton.disabled = false;
-          } else if (!stopping) {
-            playActionAnimation(objectivesSprite);
           }
         },
       );
     });
   });
 
-  for (const sprite of [
-    turboTestsSprite,
-    objectivesSprite,
-    testCollectionSprite,
-    materialsSprite,
-    autoplayControlSprite,
-    floatingMenuControlSprite,
-    commissionControlSprite,
-    playbackRecoveryControlSprite,
-    soundNotificationControlSprite,
-  ]) {
-    sprite.addEventListener("animationend", () =>
-      sprite.classList.remove("is-playing"),
-    );
-  }
   reducedMotion.addEventListener("change", () => {
-    if (reducedMotion.matches) {
-      for (const sprite of [
-        turboTestsSprite,
-        objectivesSprite,
-        testCollectionSprite,
-        materialsSprite,
-        autoplayControlSprite,
-        floatingMenuControlSprite,
-        commissionControlSprite,
-        playbackRecoveryControlSprite,
-        soundNotificationControlSprite,
-      ]) {
-        sprite.classList.remove("is-playing");
-      }
-    }
+    if (reducedMotion.matches) actionAnimations.clear();
+  });
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (selectedThemePreference() === "system") actionAnimations.clear();
   });
 
   function startMaterialsExport() {
@@ -2068,7 +2023,7 @@
           ? operationLabel(response.operation)
           : t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`;
       } else {
-        playActionAnimation(materialsSprite);
+        actionAnimations.play(materialsSprite);
       }
     });
   }
@@ -2124,7 +2079,7 @@
           ? operationLabel(response.operation)
           : response?.reason || t`Impossibile avviare la raccolta.`;
       } else {
-        playActionAnimation(testCollectionSprite);
+        actionAnimations.play(testCollectionSprite);
       }
     });
   });

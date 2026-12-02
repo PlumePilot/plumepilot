@@ -1591,6 +1591,7 @@ html[data-visual-style="gaming"] .materials-sprite.is-playing {
   .info-panel,
   .autoplay-options,
   .course-progress-fill,
+  .achievement-progress-fill,
   .course-progress-options-chevron,
   .autoplay-menu-chevron {
     transition: none;
