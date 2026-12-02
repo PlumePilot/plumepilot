@@ -89,7 +89,13 @@ for (const appearance of ["light", "dark"]) {
   assert.equal(festiveGame.id, "christmas");
   assert.deepEqual(festiveGame.assets, originalGame.assets);
   assert.deepEqual(festiveGame.palette, originalGame.palette);
-  assert.equal(festiveGame.background, originalGame.background);
+  assert.equal(originalGame.background, null);
+  assert.equal(festiveGame.background, `assets/christmas/winter-${appearance}.png`);
+  const background = readFileSync(new URL(`../pausa/${festiveGame.background}`, import.meta.url));
+  assert.equal(background.toString("hex", 0, 8), "89504e470d0a1a0a");
+  assert.equal(background.readUInt32BE(16), 480);
+  assert.equal(background.readUInt32BE(20), 200);
+  assert.ok(background.length < 20_000, "Keep the pixel art PNG compact");
 }
 const active = themes.resolve({ extensionTheme: seasonal.id, themePreference: "dark" }, false, catalogue);
 const config = adapter.configuration(active);
@@ -98,7 +104,9 @@ assert.equal(config.assets.plume.fallback, "assets/mascot-idle-dark.png");
 const image = adapter.loadImage(config.assets.plume.source, config.assets.plume.fallback);
 image.onerror();
 assert.equal(image.source, config.assets.plume.fallback);
+image.onerror();
 assert.equal(image.onerror, null, "Missing fallback cannot loop");
+assert.equal(images.length, 2, "Try each source exactly once");
 const invalid = adapter.configuration({ id: "synthetic", appearance: "light", cosmetics: {
   assets: { plume: "https://example.com/image.png", pencil: "assets/../../secret.png" },
   palette: { sky: "url(https://example.com)" }, speed: 500, score: 100,

@@ -30,11 +30,21 @@
       assets: Object.freeze(assets), palette: Object.freeze(palette),
       background: localResource(custom.background, null) });
   }
-  function loadImage(source, fallback) {
+  function loadImage(source, fallback, onSettled) {
     const image = new Image();
-    image.onerror = () => {
+    const finish = () => {
+      image.onload = null;
       image.onerror = null;
-      if (fallback && source !== fallback) image.src = fallback;
+      onSettled?.();
+    };
+    image.onload = finish;
+    image.onerror = () => {
+      if (fallback && source !== fallback) {
+        image.onerror = finish;
+        image.src = fallback;
+      } else {
+        finish();
+      }
     };
     image.src = source;
     return image;
