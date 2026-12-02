@@ -16,8 +16,8 @@
   const soundButton = document.getElementById("sound");
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
   const themeSettings = {};
-  let cosmetics, art = {}, plumeSprite, backgroundImage;
-  let cosmeticSignature = "";
+  const imageResources = new Map();
+  let visibleTheme, pendingTheme;
   // Fixed, uneven star positions; no random jump between animation frames.
   const stars = [];
   let seed = 3079;
@@ -30,29 +30,63 @@
   }
   const totals = { dispensa: 0, test: 0, obiettivo: 0 };
   const collected = [];
-  let themePreference = "system", dark = systemTheme.matches;
   let soundEnabled = false, audioContext = null;
   let state = "ready", elapsed = 0, lastFrame = 0, y = H * .48, velocity = 0;
   let invulnerable = 0, flash = "", flashUntil = 0;
   const showHitbox = new URLSearchParams(window.location.search).get("hitbox") === "1";
   const hitHazards = new Set(), taken = new Set();
 
-  function resolveTheme() {
-    const active = globalThis.PlumePilotThemes.resolve({ ...themeSettings, themePreference }, systemTheme.matches);
-    dark = active.appearance === "dark";
-    document.documentElement.dataset.theme = active.appearance;
-    document.documentElement.dataset.extensionTheme = active.id;
-    cosmetics = globalThis.PlumePilotPausaTheme.configuration(active);
-    const signature = JSON.stringify(cosmetics);
-    if (signature === cosmeticSignature) return;
-    cosmeticSignature = signature;
-    const images = {};
-    for (const [name, resource] of Object.entries(cosmetics.assets)) {
-      images[name] = globalThis.PlumePilotPausaTheme.loadImage(resource.source, resource.fallback);
+  function retainImage(theme, source, fallback) {
+    const key = `${source}|${fallback || ""}`;
+    let resource = imageResources.get(key);
+    if (!resource) {
+      resource = { settled: false };
+      resource.image = globalThis.PlumePilotPausaTheme.loadImage(source, fallback, () => {
+        resource.settled = true;
+        showReadyTheme();
+      });
+      imageResources.set(key, resource);
     }
-    plumeSprite = images.plume;
-    art = images;
-    backgroundImage = cosmetics.background ? globalThis.PlumePilotPausaTheme.loadImage(cosmetics.background, null) : null;
+    theme.resources.add(resource);
+    return resource.image;
+  }
+
+  function releaseUnusedImages() {
+    for (const [key, resource] of imageResources) {
+      if (visibleTheme?.resources.has(resource) || pendingTheme?.resources.has(resource)) continue;
+      resource.image.onload = null;
+      resource.image.onerror = null;
+      resource.image.removeAttribute?.("src");
+      imageResources.delete(key);
+    }
+  }
+
+  function showReadyTheme() {
+    if (!pendingTheme) return;
+    for (const { image, settled } of pendingTheme.resources) {
+      if (!settled && !(image.complete && image.naturalWidth)) return;
+    }
+    visibleTheme = pendingTheme;
+    pendingTheme = null;
+    document.documentElement.dataset.theme = visibleTheme.appearance;
+    document.documentElement.dataset.extensionTheme = visibleTheme.id;
+    releaseUnusedImages();
+  }
+
+  function resolveTheme() {
+    const active = globalThis.PlumePilotThemes.resolve(themeSettings, systemTheme.matches);
+    const key = `${active.id}/${active.appearance}`;
+    if (key === (pendingTheme || visibleTheme)?.key) return;
+    const cosmetics = globalThis.PlumePilotPausaTheme.configuration(active);
+    const theme = { key, id: active.id, appearance: active.appearance, resources: new Set(), art: {}, palette: cosmetics.palette };
+    for (const [name, { source, fallback }] of Object.entries(cosmetics.assets)) {
+      theme.art[name] = retainImage(theme, source, fallback);
+    }
+    theme.background = cosmetics.background ? retainImage(theme, cosmetics.background, null) : null;
+    theme.celestial = cosmetics.celestial ? retainImage(theme, cosmetics.celestial, null) : null;
+    pendingTheme = theme;
+    releaseUnusedImages();
+    showReadyTheme();
   }
   function setSound(value, persist = false) {
     soundEnabled = !!value;
@@ -66,25 +100,26 @@
   if (globalThis.chrome?.storage?.local) {
     chrome.storage.local.get({ themePreference: "system", visualStyle: "standard", extensionTheme: null, studywingAchievements: null, soundNotificationsEnabled: false, pausaSoundEnabled: null }, (values) => {
       Object.assign(themeSettings, values);
-      themePreference = globalThis.PlumePilotThemes.normalizeAppearance(values.themePreference);
       resolveTheme();
       setSound(values.pausaSoundEnabled === null ? values.soundNotificationsEnabled : values.pausaSoundEnabled);
       effect("doubleChirp");
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
+      let changed = false;
       for (const key of ["themePreference", "visualStyle", "extensionTheme", "studywingAchievements"]) {
-        if (changes[key]) themeSettings[key] = changes[key].newValue;
+        if (!changes[key]) continue;
+        themeSettings[key] = changes[key].newValue;
+        changed = true;
       }
-      themePreference = globalThis.PlumePilotThemes.normalizeAppearance(themeSettings.themePreference);
-      resolveTheme();
+      if (changed) resolveTheme();
     });
   } else {
     setSound(localStorage.getItem("pausaSoundEnabled") === "true");
     effect("doubleChirp");
+    resolveTheme();
   }
   systemTheme.addEventListener("change", resolveTheme);
-  resolveTheme();
 
   function tone(frequency, duration, type = "sine", delay = 0, volume = .065) {
     if (!soundEnabled) return;
@@ -224,26 +259,54 @@
   function rounded(x, y0, w, h, r, fill) {
     ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y0, w, h, r); ctx.fill();
   }
-  function render() {
-    ctx.fillStyle = cosmetics.palette.sky; ctx.fillRect(0, 0, W, H);
-    if (backgroundImage?.complete && backgroundImage.naturalWidth) ctx.drawImage(backgroundImage, 0, 0, W, H);
+  function renderCelestial(sprite, palette, crescent) {
+    // The orbit indicates level progress, including with reduced motion.
+    const progress = elapsed / level.duration;
+    const x = 884 - progress * 792;
+    const y = 94 - 17 * Math.sin(Math.PI * progress);
+    if (sprite?.naturalWidth) {
+      ctx.drawImage(sprite, Math.round(x) - sprite.naturalWidth, Math.round(y) - sprite.naturalHeight,
+        sprite.naturalWidth * 2, sprite.naturalHeight * 2);
+      return;
+    }
+    ctx.beginPath(); ctx.arc(x, y, 30, 0, Math.PI * 2);
+    ctx.fillStyle = palette.celestial; ctx.fill();
+    if (crescent) {
+      ctx.beginPath(); ctx.arc(x + 12, y - 9, 27, 0, Math.PI * 2);
+      ctx.fillStyle = palette.sky; ctx.fill();
+    }
+  }
+
+  function renderBackground({ background, celestial, palette, appearance }) {
+    const dark = appearance === "dark";
+    if (background?.naturalWidth) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(background, 0, 0, W, H);
+      renderCelestial(celestial, palette, false);
+      return;
+    }
+    ctx.fillStyle = palette.sky; ctx.fillRect(0, 0, W, H);
     if (dark) {
       for (let i = 0; i < stars.length; i += 1) {
         const [sx, sy] = stars[i];
         ctx.fillStyle = i % 4 ? "#b9c8ff" : "#fff"; ctx.fillRect(sx, sy, i % 3 ? 2 : 3, i % 3 ? 2 : 3);
       }
     }
-    const progress = elapsed / level.duration;
-    const celestialX = 884 - progress * 792, celestialY = 94 - 17 * Math.sin(Math.PI * progress);
-    ctx.beginPath(); ctx.arc(celestialX, celestialY, 30, 0, Math.PI * 2);
-    ctx.fillStyle = cosmetics.palette.celestial; ctx.fill();
-    if (dark) { ctx.beginPath(); ctx.arc(celestialX + 12, celestialY - 9, 27, 0, Math.PI * 2); ctx.fillStyle = cosmetics.palette.sky; ctx.fill(); }
-    ctx.fillStyle = cosmetics.palette.clouds;
+    renderCelestial(null, palette, dark);
+    ctx.fillStyle = palette.clouds;
     for (let i = 0; i < 7; i += 1) {
       const x = ((i * 257 - elapsed * 18) % 1250 + 1250) % 1250 - 120;
       ctx.beginPath(); ctx.ellipse(x, H * .67 + i % 3 * 38, 110, 28, 0, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = cosmetics.palette.ground; ctx.fillRect(0, FLOOR, W, H - FLOOR);
+    ctx.fillStyle = palette.ground; ctx.fillRect(0, FLOOR, W, H - FLOOR);
+  }
+
+  function render() {
+    if (!visibleTheme) return;
+    const { art, appearance } = visibleTheme;
+    const dark = appearance === "dark";
+    renderBackground(visibleTheme);
+    // Environmental effects belong here, behind every gameplay object.
     level.collectibles.forEach((item, index) => {
       if (taken.has(index)) return;
       const x = PX + (item.time - elapsed) * SPEED, cy = item.y * H;
@@ -279,7 +342,7 @@
       ctx.globalAlpha = 1;
     });
     ctx.globalAlpha = invulnerable > 0 && Math.floor(elapsed * 12) % 2 ? .45 : 1;
-    const sprite = plumeSprite;
+    const sprite = art.plume;
     if (sprite.complete && sprite.naturalWidth) {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(sprite, Math.floor(elapsed * 7) % 5 * 32, 0, 32, 32, PX - 32, y - 32, 64, 64);

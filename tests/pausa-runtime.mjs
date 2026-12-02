@@ -16,12 +16,25 @@ const element = (id) => {
   return elements.get(id);
 };
 let draws = 0, nextFrame = null;
+let frameTime = 0;
+const celestialSamples = new Map();
+const renderedBackgrounds = new Set();
 const hitboxOutlines = [];
 const pencilPositions = [];
 const canvasContext = new Proxy({}, {
   get(_target, property) {
     if (property === "strokeRect") return (...args) => hitboxOutlines.push(args);
     if (property === "drawImage") return (...args) => {
+      if (args[0].url?.match(/christmas\/(sun|moon)\.png$/)) {
+        const [image, left, top, width, height] = args;
+        celestialSamples.set(frameTime, [image.url, left + width / 2, top + height / 2]);
+        return;
+      }
+      if (args[0].url?.includes("assets/christmas/winter-")) {
+        renderedBackgrounds.add(args[0].url);
+        assert.deepEqual(args.slice(1), [0, 0, 960, 400]);
+        return;
+      }
       draws += 1;
       if (args[0].url?.endsWith("enemy-pencil.png")) pencilPositions.push(args[5]);
     };
@@ -35,7 +48,12 @@ element("game").getContext = () => canvasContext;
 const sandbox = {
   console,
   URLSearchParams,
-  Image: class { complete = true; naturalWidth = 64; set src(value) { this.url = value; } },
+  Image: class {
+    complete = true;
+    get naturalWidth() { return this.url?.endsWith("/moon.png") ? 35 : this.url?.endsWith("/sun.png") ? 41 : 64; }
+    get naturalHeight() { return this.naturalWidth; }
+    set src(value) { this.url = value; }
+  },
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   localStorage: { getItem: () => null, setItem() {} },
   document: { documentElement: { dataset: {} }, getElementById: element,
@@ -48,18 +66,11 @@ const sandbox = {
 };
 let storageChanged;
 if (seasonal) sandbox.chrome = { storage: {
-  local: { get(defaults, callback) { callback({ ...defaults, visualStyle: "gaming", themePreference: "light" }); } },
+  local: { get(defaults, callback) { callback({ ...defaults, extensionTheme: "christmas", themePreference: "light" }); } },
   onChanged: { addListener(callback) { storageChanged = callback; } },
 } };
 sandbox.globalThis = sandbox;
 runInNewContext(readFileSync(new URL("../theme-catalogue.js", import.meta.url), "utf8"), sandbox);
-if (seasonal) {
-  const originalResolve = sandbox.PlumePilotThemes.resolve;
-  sandbox.PlumePilotThemes = { ...sandbox.PlumePilotThemes, resolve(settings, dark) {
-    const active = originalResolve(settings, dark);
-    return { ...active, id: "synthetic", cosmetics: { palette: { sky: "#123456" }, assets: { plume: "assets/missing.png" } } };
-  } };
-}
 runInNewContext(readFileSync(new URL("../pausa/theme.js", import.meta.url), "utf8"), sandbox);
 runInNewContext(readFileSync(new URL("../pausa/level.js", import.meta.url), "utf8"), sandbox);
 runInNewContext(readFileSync(new URL("../pausa/game.js", import.meta.url), "utf8"), sandbox);
@@ -68,16 +79,26 @@ assert.ok(start);
 start.listeners.click();
 for (let now = 0; now < 91_000; now += 50) {
   if (seasonal && now === 2500) {
-    storageChanged({ extensionTheme: { newValue: "synthetic" }, themePreference: { newValue: "dark" } }, "local");
+    storageChanged({ extensionTheme: { newValue: "christmas" }, themePreference: { newValue: "dark" } }, "local");
     assert.equal(sandbox.document.documentElement.dataset.theme, "dark");
   }
   if (seasonal && now === 4000) {
     storageChanged({ themePreference: { newValue: "light" } }, "local");
     assert.equal(sandbox.document.documentElement.dataset.theme, "light");
   }
+  frameTime = now;
   const frame = nextFrame; assert.equal(typeof frame, "function"); frame(now);
 }
 assert.equal(element("card").children[0].textContent, "Ecco come è andata");
+assert.deepEqual([...renderedBackgrounds], seasonal ? ["assets/christmas/winter-light.png", "assets/christmas/winter-dark.png"] : []);
+if (seasonal) {
+  assert.deepEqual(celestialSamples.get(0), ["assets/christmas/sun.png", 884, 94]);
+  assert.equal(celestialSamples.get(2500)[0], "assets/christmas/moon.png");
+  assert.deepEqual(celestialSamples.get(45_000), ["assets/christmas/sun.png", 488, 77]);
+  assert.deepEqual(celestialSamples.get(90_050), ["assets/christmas/sun.png", 92, 94]);
+} else {
+  assert.equal(celestialSamples.size, 0);
+}
 assert.ok(pencilPositions.length > 10);
 assert.ok(pencilPositions[5] < pencilPositions[0] - 50, "Pencil must travel left while rotating");
 assert.ok(draws > 100, "Sprite render branch was not exercised");
@@ -88,4 +109,4 @@ return { outlines: hitboxOutlines, pencils: pencilPositions, draws,
   summary: element("card").children[1].innerHTML };
 }
 assert.deepEqual(runGame(true), runGame(), "Cosmetic configuration preserves the deterministic gameplay outcome and collision geometry");
-console.log("Pausa? runtime smoke: original and synthetic cosmetics reach identical gameplay outcomes.");
+console.log("Pausa? runtime smoke: original and Christmas cosmetics reach identical gameplay outcomes.");

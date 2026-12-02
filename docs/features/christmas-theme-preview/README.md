@@ -1,8 +1,8 @@
 # Natale / Christmas
 
-Schermate da Chromium 154 con pagine e dati sintetici. Le colonne mostrano il menu principale e quello fluttuante nelle tre dimensioni. Le sigle IT ed EN indicano la lingua dell’interfaccia.
+Schermate da Chromium 154 con pagine e dati sintetici. Le colonne mostrano il menu principale e quello fluttuante nelle tre dimensioni. Le sigle IT ed EN indicano la lingua dell’interfaccia. I due loghi WebP originali forniti dal maintainer appaiono anche nel launcher.
 
-Screenshots from Chromium 154 with synthetic pages and data. The columns show the main and floating menus at all three sizes. IT and EN indicate the interface language.
+Screenshots from Chromium 154 with synthetic pages and data. The columns show the main and floating menus at all three sizes. IT and EN indicate the interface language. The two original WebP logos supplied by the maintainer also appear in the launcher.
 
 | Aspetto / Appearance | Dimensione / Size | Menu principale / Main menu | Menu fluttuante / Floating menu |
 | --- | --- | --- | --- |

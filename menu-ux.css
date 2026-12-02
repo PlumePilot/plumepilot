@@ -378,28 +378,16 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
 }
 :root[data-extension-theme="christmas"] .brand-logo-standard,
 :host([data-extension-theme="christmas"]) :is(.header-logo-standard, .launcher-standard) { display: none; }
+:host([data-extension-theme="christmas"]) .header-logo { width: 34px; height: 34px; }
 :root[data-extension-theme="christmas"] .brand-logo-gaming,
 :host([data-extension-theme="christmas"]) :is(.header-logo-gaming, .launcher-mascot) {
   position: absolute;
   display: block !important;
-  inset: 10% 12% 2%;
+  inset: 0;
   width: auto;
   height: auto;
-  background: var(--xmas-mascot) center / contain no-repeat;
+  background: var(--xmas-mascot) center / 32px 32px no-repeat;
   image-rendering: pixelated;
-  pointer-events: none;
-}
-/* A static, pixel-edged hat drawn over the original Plume artwork. */
-:root[data-extension-theme="christmas"] .brand-logo-frame::after,
-:host([data-extension-theme="christmas"]) :is(.header-logo, .launcher)::after {
-  content: "";
-  position: absolute;
-  z-index: 2;
-  inset: 10% 18% auto auto;
-  width: 42%;
-  height: 34%;
-  background: linear-gradient(to bottom, #b63440 0 65%, #fff8e9 65%);
-  clip-path: polygon(0 66%, 15% 66%, 15% 38%, 34% 38%, 34% 16%, 70% 16%, 70% 0, 90% 0, 90% 40%, 76% 40%, 76% 65%, 100% 65%, 100% 93%, 0 93%);
   pointer-events: none;
 }
 :root[data-extension-theme="christmas"] :is(.tab-badge, .course-progress-threshold-marker),

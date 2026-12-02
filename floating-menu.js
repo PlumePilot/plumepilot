@@ -2184,8 +2184,8 @@
           font-display: swap;
         }
         :host {
-          --sw-xmas-mascot-light: url("__PP_MASCOT_LOGO_LIGHT__");
-          --sw-xmas-mascot-dark: url("__PP_MASCOT_LOGO_DARK__");
+          --sw-xmas-mascot-light: url("__PP_XMAS_MASCOT_LIGHT__");
+          --sw-xmas-mascot-dark: url("__PP_XMAS_MASCOT_DARK__");
           --sw-text: #1f2937;
           --sw-panel: #ffffff;
           --sw-border: #d9d1ed;
@@ -4130,6 +4130,8 @@
       __PP_MASCOT_IDLE_DARK__: mascotIdleDarkUrl,
       __PP_MASCOT_LOGO_LIGHT__: mascotLogoLightUrl,
       __PP_MASCOT_LOGO_DARK__: mascotLogoDarkUrl,
+      __PP_XMAS_MASCOT_LIGHT__: chrome.runtime.getURL("assets/christmas/mascot-logo-christmas-light.webp"),
+      __PP_XMAS_MASCOT_DARK__: chrome.runtime.getURL("assets/christmas/mascot-logo-christmas-dark.webp"),
       __PP_PROGRESS_FRAME_LEFT__: progressFrameLeftUrl,
       __PP_PROGRESS_FRAME_RIGHT__: progressFrameRightUrl,
       __PP_PROGRESS_FRAME_CENTER__: progressFrameCenterUrl,

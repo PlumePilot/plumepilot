@@ -4,7 +4,20 @@
   const THEMES = Object.freeze([
     Object.freeze({ id: "standard", style: "standard", availability: "free", labels: Object.freeze({ it: "Standard", en: "Standard" }) }),
     Object.freeze({ id: "gaming", style: "gaming", availability: "free", labels: Object.freeze({ it: "Gaming", en: "Gaming" }) }),
-    Object.freeze({ id: "christmas", style: "standard", availability: "free", labels: Object.freeze({ it: "Natale", en: "Christmas" }) }),
+    Object.freeze({
+      id: "christmas", style: "standard", availability: "free",
+      labels: Object.freeze({ it: "Natale", en: "Christmas" }),
+      variants: Object.freeze({
+        light: Object.freeze({ pausa: Object.freeze({
+          background: "assets/christmas/winter-light.png",
+          celestial: "assets/christmas/sun.png",
+        }) }),
+        dark: Object.freeze({ pausa: Object.freeze({
+          background: "assets/christmas/winter-dark.png",
+          celestial: "assets/christmas/moon.png",
+        }) }),
+      }),
+    }),
   ]);
 
   function normalizeAppearance(value) {
