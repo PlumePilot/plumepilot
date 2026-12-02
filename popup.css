@@ -2182,6 +2182,6 @@ html[data-visual-style="gaming"] .preference-subsection > summary { text-shadow:
 @media (prefers-reduced-motion: reduce) { .preference-disclosure-chevron { transition: none; } }
 
 :root[data-extension-theme="christmas"] {
-  --sw-xmas-mascot-light: url("assets/gaming/mascot-logo-light.png");
-  --sw-xmas-mascot-dark: url("assets/gaming/mascot-logo-dark.png");
+  --sw-xmas-mascot-light: url("assets/christmas/mascot-logo-christmas-light.webp");
+  --sw-xmas-mascot-dark: url("assets/christmas/mascot-logo-christmas-dark.webp");
 }

@@ -51,6 +51,6 @@ Campo logico 960×400 (prima 960×540), Plume 64×64 con raggio di collisione 14
 
 ## Ambienti di Natale / Christmas scenery
 
-Pausa? usa una scena invernale originale per le varianti Natale chiaro e scuro. Standard e Gaming usano l’ambiente originale. Il cambio di tema durante una partita sostituisce le risorse visive quando sono pronte e conserva il progresso. Le immagini invernali mancanti usano la scena originale.
+Pausa? usa una scena invernale originale per le varianti Natale chiaro e scuro. Standard e Gaming usano l’ambiente originale. Il cambio di tema durante una partita sostituisce le risorse visive quando sono pronte e conserva il progresso. Il sole e la luna seguono l’arco originale usando il timer di gioco e si fermano durante la pausa. Le immagini invernali mancanti usano la scena originale.
 
-Pausa? uses original snowy scenes for Christmas Light and Dark. Standard and Gaming use the original environment. Theme changes apply ready artwork during play and preserve progress. The original scene is also the fallback for a missing winter image. [Theme guide](features/theme-system.md)
+Pausa? uses original snowy scenes for Christmas Light and Dark. Standard and Gaming use the original environment. Theme changes apply ready artwork during play and preserve progress. The sun and moon follow the original arc using the game clock and stop while paused. The original scene is the fallback for a missing winter backdrop. [Theme guide](features/theme-system.md)

@@ -8,8 +8,14 @@
       id: "christmas", style: "standard", availability: "free",
       labels: Object.freeze({ it: "Natale", en: "Christmas" }),
       variants: Object.freeze({
-        light: Object.freeze({ pausa: Object.freeze({ background: "assets/christmas/winter-light.png" }) }),
-        dark: Object.freeze({ pausa: Object.freeze({ background: "assets/christmas/winter-dark.png" }) }),
+        light: Object.freeze({ pausa: Object.freeze({
+          background: "assets/christmas/winter-light.png",
+          celestial: "assets/christmas/sun.png",
+        }) }),
+        dark: Object.freeze({ pausa: Object.freeze({
+          background: "assets/christmas/winter-dark.png",
+          celestial: "assets/christmas/moon.png",
+        }) }),
       }),
     }),
   ]);

@@ -75,6 +75,27 @@ async function game(source, settings, missing = null) {
       return { durations, meanMs: (performance.now() - begin) / count };
     };
     window.skyPixel = () => [...document.querySelector("canvas").getContext("2d").getImageData(0, 0, 1, 1).data];
+    window.readOrbit = () => {
+      const context = document.querySelector("canvas").getContext("2d");
+      const drawImage = context.drawImage;
+      const layers = [];
+      context.drawImage = function (image, ...args) {
+        layers.push({ name: new URL(image.src).pathname.split("/").at(-1), args });
+        drawImage.call(this, image, ...args);
+      };
+      try {
+        // Redraw the current clock value so a switch can be compared at the same instant.
+        nextFrame(1000 + (frameIndex - 1) * (1000 / 60));
+      } finally {
+        context.drawImage = drawImage;
+      }
+      const celestial = layers.filter(layer => ["sun.png", "moon.png"].includes(layer.name));
+      return {
+        layers: layers.slice(0, 2).map(layer => layer.name),
+        celestial: celestial.map(({ name, args: [left, top, width, height] }) =>
+          [name, left + width / 2, top + height / 2]),
+      };
+    };
   }, settings);
   const page = await context.newPage();
   page.on("pageerror", error => errors.push(error.message));
@@ -112,8 +133,11 @@ async function runScenario(source, id, appearance) {
   try {
     await test.page.locator(`html[data-extension-theme="${id}"][data-theme="${appearance}"]`).waitFor({ state: "attached" });
     await verifySky(test.page, (id === "christmas" ? christmas : original)[appearance]);
-    const winterRequests = test.requests.filter(url => url.includes("/assets/christmas/winter-"));
-    assert.deepEqual(winterRequests, id === "christmas" ? [`/pausa/assets/christmas/winter-${appearance}.png`] : []);
+    const winterRequests = test.requests.filter(url => url.includes("/pausa/assets/christmas/")).sort();
+    assert.deepEqual(winterRequests, id === "christmas" ? [
+      `/pausa/assets/christmas/${appearance === "light" ? "sun" : "moon"}.png`,
+      `/pausa/assets/christmas/winter-${appearance}.png`,
+    ] : []);
     await test.page.locator("#card button").first().click();
     await test.page.evaluate(() => window.advanceGame(270, true));
     await test.page.locator(".shell").screenshot({ path: path.join(output, `${id}-${appearance}.png`) });
@@ -167,11 +191,54 @@ async function checkSwitching() {
   }
 }
 
-async function checkMissingBackground() {
-  const test = await game(root, { extensionTheme: "christmas", themePreference: "light" }, "/pausa/assets/christmas/winter-light.png");
+async function checkCelestialProgress() {
+  for (const [initial, switched] of [["light", "dark"], ["dark", "light"]]) {
+    const test = await game(root, { extensionTheme: "christmas", themePreference: initial });
+    const { page } = test;
+    const check = async (appearance, x, y) => {
+      const name = appearance === "light" ? "sun.png" : "moon.png";
+      assert.deepEqual(await page.evaluate(() => window.readOrbit()), {
+        layers: [`winter-${appearance}.png`, name],
+        celestial: [[name, x, y]],
+      });
+    };
+    try {
+      await page.locator(`html[data-extension-theme="christmas"][data-theme="${initial}"]`).waitFor({ state: "attached" });
+      await verifySky(page, christmas[initial]);
+      await check(initial, 884, 94);
+      await page.locator("#card button").first().click();
+      await page.evaluate(() => window.advanceGame(2700, true));
+      await check(initial, 488, 77);
+      await page.evaluate(appearance => window.applyPreferences({ themePreference: appearance }), switched);
+      await page.locator(`html[data-theme="${switched}"]`).waitFor({ state: "attached" });
+      await check(switched, 488, 77);
+      await page.keyboard.press("p");
+      await page.evaluate(() => window.advanceGame(120));
+      await check(switched, 488, 77);
+      await page.keyboard.press("p");
+      await page.evaluate(() => window.advanceGame(120, true));
+      const { celestial } = await page.evaluate(() => window.readOrbit());
+      assert.ok(celestial[0][1] < 488, "The orbit resumes after pause");
+      await page.evaluate(() => window.advanceGame(2700, true));
+      assert.equal(await page.locator("#time").textContent(), "0 s");
+      await check(switched, 92, 94);
+      assert.deepEqual(test.errors, []);
+    } finally {
+      await test.context.close();
+    }
+  }
+}
+
+async function checkMissingArt(missing, expectedSky) {
+  const test = await game(root, { extensionTheme: "christmas", themePreference: "light" }, `/pausa/assets/christmas/${missing}`);
   try {
     await test.page.locator('html[data-extension-theme="christmas"]').waitFor({ state: "attached" });
-    await verifySky(test.page, original.light);
+    await verifySky(test.page, expectedSky);
+    const { celestial } = await test.page.evaluate(() => window.readOrbit());
+    assert.deepEqual(celestial, [], "Fallback skips the unavailable Christmas sprite");
+    const center = await test.page.locator("#game").evaluate(canvas =>
+      [...canvas.getContext("2d").getImageData(884, 94, 1, 1).data]);
+    assert.deepEqual(center, [255, 219, 112, 255], "Fallback keeps the time indicator");
     assert.deepEqual(test.errors, []);
   } finally {
     await test.context.close();
@@ -190,11 +257,13 @@ try {
     results.push(standard, gaming, festive);
   }
   const switching = await checkSwitching();
-  await checkMissingBackground();
+  await checkCelestialProgress();
+  await checkMissingArt("winter-light.png", original.light);
+  await checkMissingArt("sun.png", christmas.light);
   const report = { chromium: browser.version(), framesPerSample: 900, results, switching };
   await writeFile(path.join(output, "performance.json"), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report, null, 2));
-  console.log("PASS: original and festive screenshots, equivalent deterministic flight, local asset selection, live theme changes and missing background fallback");
+  console.log("PASS: equivalent flight, local artwork, celestial orbit with reduced motion, live switching, pause/resume and missing-art fallback");
 } finally {
   await browser.close();
 }

@@ -83,6 +83,7 @@
       theme.art[name] = retainImage(theme, source, fallback);
     }
     theme.background = cosmetics.background ? retainImage(theme, cosmetics.background, null) : null;
+    theme.celestial = cosmetics.celestial ? retainImage(theme, cosmetics.celestial, null) : null;
     pendingTheme = theme;
     releaseUnusedImages();
     showReadyTheme();
@@ -258,13 +259,32 @@
   function rounded(x, y0, w, h, r, fill) {
     ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y0, w, h, r); ctx.fill();
   }
-  function renderBackground({ background, palette, appearance }) {
+  function renderCelestial(sprite, palette, crescent) {
+    // The orbit indicates level progress, including with reduced motion.
+    const progress = elapsed / level.duration;
+    const x = 884 - progress * 792;
+    const y = 94 - 17 * Math.sin(Math.PI * progress);
+    if (sprite?.naturalWidth) {
+      ctx.drawImage(sprite, Math.round(x) - sprite.naturalWidth, Math.round(y) - sprite.naturalHeight,
+        sprite.naturalWidth * 2, sprite.naturalHeight * 2);
+      return;
+    }
+    ctx.beginPath(); ctx.arc(x, y, 30, 0, Math.PI * 2);
+    ctx.fillStyle = palette.celestial; ctx.fill();
+    if (crescent) {
+      ctx.beginPath(); ctx.arc(x + 12, y - 9, 27, 0, Math.PI * 2);
+      ctx.fillStyle = palette.sky; ctx.fill();
+    }
+  }
+
+  function renderBackground({ background, celestial, palette, appearance }) {
+    const dark = appearance === "dark";
     if (background?.naturalWidth) {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(background, 0, 0, W, H);
+      renderCelestial(celestial, palette, false);
       return;
     }
-    const dark = appearance === "dark";
     ctx.fillStyle = palette.sky; ctx.fillRect(0, 0, W, H);
     if (dark) {
       for (let i = 0; i < stars.length; i += 1) {
@@ -272,11 +292,7 @@
         ctx.fillStyle = i % 4 ? "#b9c8ff" : "#fff"; ctx.fillRect(sx, sy, i % 3 ? 2 : 3, i % 3 ? 2 : 3);
       }
     }
-    const progress = elapsed / level.duration;
-    const celestialX = 884 - progress * 792, celestialY = 94 - 17 * Math.sin(Math.PI * progress);
-    ctx.beginPath(); ctx.arc(celestialX, celestialY, 30, 0, Math.PI * 2);
-    ctx.fillStyle = palette.celestial; ctx.fill();
-    if (dark) { ctx.beginPath(); ctx.arc(celestialX + 12, celestialY - 9, 27, 0, Math.PI * 2); ctx.fillStyle = palette.sky; ctx.fill(); }
+    renderCelestial(null, palette, dark);
     ctx.fillStyle = palette.clouds;
     for (let i = 0; i < 7; i += 1) {
       const x = ((i * 257 - elapsed * 18) % 1250 + 1250) % 1250 - 120;

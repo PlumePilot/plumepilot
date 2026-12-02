@@ -1,4 +1,4 @@
-"""Draw original Pausa? winter scenes at half the canvas resolution."""
+"""Draw Pausa? winter backdrops and transparent celestial sprites at 1×."""
 
 from pathlib import Path
 from random import Random
@@ -11,7 +11,7 @@ OUTPUT = Path(__file__).resolve().parents[1] / "pausa/assets/christmas"
 PALETTES = {
     "light": {
         "sky_top": (155, 201, 218), "sky_bottom": (226, 239, 230),
-        "glow": (246, 232, 188), "sun": (255, 242, 201),
+        "glow": (246, 232, 188), "celestial": (255, 242, 201),
         "mountain": (168, 193, 199), "snowcap": (222, 235, 231),
         "distant": (131, 167, 165), "distant_snow": (180, 203, 198),
         "trees": (94, 139, 137), "tree_snow": (172, 201, 197),
@@ -21,7 +21,7 @@ PALETTES = {
     },
     "dark": {
         "sky_top": (22, 38, 66), "sky_bottom": (77, 111, 143),
-        "glow": (77, 104, 132), "sun": (236, 229, 198),
+        "glow": (77, 104, 132), "celestial": (236, 229, 198),
         "mountain": (74, 106, 136), "snowcap": (113, 147, 167),
         "distant": (64, 95, 120), "distant_snow": (112, 145, 165),
         "trees": (44, 75, 96), "tree_snow": (110, 150, 170),
@@ -61,13 +61,6 @@ def scene(appearance, palette):
             draw.point((x, y), fill=palette["snowcap"] if index % 4 else palette["glint"])
             if index % 9 == 0:
                 draw.point((x - 1, y), fill=palette["snowcap"])
-        draw.ellipse((391, 26, 425, 60), fill=palette["glow"])
-        draw.ellipse((395, 30, 421, 56), fill=palette["sun"])
-        draw.rectangle((411, 37, 413, 38), fill=palette["glint"])
-        draw.rectangle((401, 46, 404, 47), fill=palette["glint"])
-    else:
-        draw.ellipse((388, 25, 428, 65), fill=palette["glow"])
-        draw.ellipse((395, 32, 421, 58), fill=palette["sun"])
 
     draw.polygon(((0, 144), (53, 113), (78, 123), (115, 98), (167, 132), (221, 110),
                   (273, 139), (334, 115), (370, 130), (425, 105), (480, 138), (480, 176), (0, 176)),
@@ -104,7 +97,23 @@ def scene(appearance, palette):
     return image
 
 
+def celestial_sprite(appearance, palette):
+    dark = appearance == "dark"
+    size = 35 if dark else 41
+    image = Image.new("RGBA", (size, size))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((0, 0, size - 1, size - 1), fill=palette["glow"])
+    inset = 4 if dark else 7
+    draw.ellipse((inset, inset, size - 1 - inset, size - 1 - inset), fill=palette["celestial"])
+    if dark:
+        draw.rectangle((20, 11, 22, 12), fill=palette["glint"])
+        draw.rectangle((10, 20, 13, 21), fill=palette["glint"])
+    return image
+
+
 if __name__ == "__main__":
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name, colors in PALETTES.items():
         scene(name, colors).save(OUTPUT / f"winter-{name}.png", optimize=True)
+        sprite_name = "moon" if name == "dark" else "sun"
+        celestial_sprite(name, colors).save(OUTPUT / f"{sprite_name}.png", optimize=True)

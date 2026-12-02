@@ -28,7 +28,8 @@
     }
     return Object.freeze({ id: active.id, appearance: active.appearance,
       assets: Object.freeze(assets), palette: Object.freeze(palette),
-      background: localResource(custom.background, null) });
+      background: localResource(custom.background, null),
+      celestial: localResource(custom.celestial, null) });
   }
   function loadImage(source, fallback, onSettled) {
     const image = new Image();

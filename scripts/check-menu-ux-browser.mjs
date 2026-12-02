@@ -28,7 +28,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
   await context.route(base+'**',async route=>{
     const file=path.join(root,new URL(route.request().url()).pathname);
     const bytes=await readFile(file);
-    const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.ttf':'font/ttf'};
+    const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf'};
     await route.fulfill({body:bytes,contentType:types[path.extname(file)]||'application/octet-stream',headers:{'Access-Control-Allow-Origin':'*'}});
   });
   context.on('page',page=>page.on('pageerror',error=>errors.push(error.stack)));
@@ -504,6 +504,19 @@ async function checkChristmasThemes() {
       assert.equal(await root.getAttribute('data-extension-theme'), 'christmas');
       assert.equal(await root.getAttribute('data-visual-style'), 'standard');
       await checkPalette(root, appearance);
+    }
+    for (const [page, selector] of [[popup, '.brand-logo-gaming'], [floating, '.header-logo-gaming'], [floating, '.launcher-mascot']]) {
+      const mascot = await page.locator(selector).evaluate(async node => {
+        const style = getComputedStyle(node);
+        const src = style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1];
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return { url: new URL(image.src).pathname, width: image.naturalWidth, height: image.naturalHeight,
+          size: style.backgroundSize, rendering: style.imageRendering };
+      });
+      assert.deepEqual(mascot, { url: `/assets/christmas/mascot-logo-christmas-${appearance}.webp`,
+        width: 32, height: 32, size: '32px 32px', rendering: 'pixelated' });
     }
     for (const choice of [popupChoice, floatingChoice]) {
       assert.equal(await choice.isChecked(), true);
