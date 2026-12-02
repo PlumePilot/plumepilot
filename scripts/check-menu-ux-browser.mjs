@@ -91,7 +91,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
   },{base,manifest,stored,platform});
   const popup=await context.newPage();await popup.setViewportSize({width:500,height:600});await popup.goto(base+'popup.html');
   const floating=await context.newPage();await floating.goto(`https://lms.${platform}.multiversity.click/videolezioni/COURSE`);
-  for(const script of ['commission-state.js','achievements.js','sound-settings.js','store-links.js','floating-menu-layout.js','menu-ux.js','floating-menu.js']) await floating.addScriptTag({url:base+script});
+  for(const script of ['theme-catalogue.js','commission-state.js','achievements.js','sound-settings.js','store-links.js','floating-menu-layout.js','menu-ux.js','floating-menu.js']) await floating.addScriptTag({url:base+script});
   await floating.locator('#studywing-floating-menu-host .launcher').click();
   await popup.locator('#courseProgressValue').filter({hasText:'43%'}).waitFor();
   await floating.locator('[data-role="course-progress-value"]').filter({hasText:'43%'}).waitFor();

@@ -1,3 +1,4 @@
+if (!globalThis.PlumePilotThemes && typeof importScripts === "function") importScripts("theme-catalogue.js");
 if (!globalThis.StudyWingAchievements && typeof importScripts === "function") importScripts("achievements.js");
 if (!globalThis.StudyWingCommissionState && typeof importScripts === "function") importScripts("commission-state.js");
 if (!globalThis.PlumePilotSounds && typeof importScripts === "function") importScripts("sound-settings.js");

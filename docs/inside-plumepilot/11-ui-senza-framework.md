@@ -3631,3 +3631,8 @@ non come una lista di micro-ottimizzazioni, ma come un problema di **budget dell
 ---
 
 [← 10 — Rich-text editor](10-rich-text-editor.md) · [Indice](index.md) · [12 — Performance e memoria →](12-performance-memoria.md)
+
+
+## Aggiornamento architetturale THEME-01
+
+La base per i temi stagionali è documentata nella [guida ai temi](../features/theme-system.md). Il catalogo condiviso distingue disponibilità, aspetto chiaro/scuro e ricompense EXP. Pausa? consuma una configurazione cosmetica con fallback agli asset originali attraverso lo storage dell’estensione. Le definizioni stagionali di prova sono isolate nei test.

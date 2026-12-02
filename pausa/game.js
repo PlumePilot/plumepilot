@@ -15,15 +15,9 @@
   const card = document.getElementById("card");
   const soundButton = document.getElementById("sound");
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
-  const sprites = { light: new Image(), dark: new Image() };
-  sprites.light.src = "../assets/gaming/mascot-idle-light.png";
-  sprites.dark.src = "assets/mascot-idle-dark.png";
-  const art = Object.fromEntries(Object.entries({
-    dispensa: "collect-book.png", test: "collect-test.png", obiettivo: "collect-obj.png",
-    books: "enemy-books.png", cloud: "enemy-cloud.png", pencil: "enemy-pencil.png",
-  }).map(([name, filename]) => {
-    const sprite = new Image(); sprite.src = `assets/${filename}`; return [name, sprite];
-  }));
+  const themeSettings = {};
+  let cosmetics, art = {}, plumeSprite, backgroundImage;
+  let cosmeticSignature = "";
   // Fixed, uneven star positions; no random jump between animation frames.
   const stars = [];
   let seed = 3079;
@@ -44,8 +38,21 @@
   const hitHazards = new Set(), taken = new Set();
 
   function resolveTheme() {
-    dark = themePreference === "dark" || (themePreference === "system" && systemTheme.matches);
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    const active = globalThis.PlumePilotThemes.resolve({ ...themeSettings, themePreference }, systemTheme.matches);
+    dark = active.appearance === "dark";
+    document.documentElement.dataset.theme = active.appearance;
+    document.documentElement.dataset.extensionTheme = active.id;
+    cosmetics = globalThis.PlumePilotPausaTheme.configuration(active);
+    const signature = JSON.stringify(cosmetics);
+    if (signature === cosmeticSignature) return;
+    cosmeticSignature = signature;
+    const images = {};
+    for (const [name, resource] of Object.entries(cosmetics.assets)) {
+      images[name] = globalThis.PlumePilotPausaTheme.loadImage(resource.source, resource.fallback);
+    }
+    plumeSprite = images.plume;
+    art = images;
+    backgroundImage = cosmetics.background ? globalThis.PlumePilotPausaTheme.loadImage(cosmetics.background, null) : null;
   }
   function setSound(value, persist = false) {
     soundEnabled = !!value;
@@ -57,14 +64,20 @@
     }
   }
   if (globalThis.chrome?.storage?.local) {
-    chrome.storage.local.get({ themePreference: "system", soundNotificationsEnabled: false, pausaSoundEnabled: null }, (values) => {
-      themePreference = ["system", "light", "dark"].includes(values.themePreference) ? values.themePreference : "system";
+    chrome.storage.local.get({ themePreference: "system", visualStyle: "standard", extensionTheme: null, studywingAchievements: null, soundNotificationsEnabled: false, pausaSoundEnabled: null }, (values) => {
+      Object.assign(themeSettings, values);
+      themePreference = globalThis.PlumePilotThemes.normalizeAppearance(values.themePreference);
       resolveTheme();
       setSound(values.pausaSoundEnabled === null ? values.soundNotificationsEnabled : values.pausaSoundEnabled);
       effect("doubleChirp");
     });
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.themePreference) { themePreference = changes.themePreference.newValue; resolveTheme(); }
+      if (area !== "local") return;
+      for (const key of ["themePreference", "visualStyle", "extensionTheme", "studywingAchievements"]) {
+        if (changes[key]) themeSettings[key] = changes[key].newValue;
+      }
+      themePreference = globalThis.PlumePilotThemes.normalizeAppearance(themeSettings.themePreference);
+      resolveTheme();
     });
   } else {
     setSound(localStorage.getItem("pausaSoundEnabled") === "true");
@@ -212,7 +225,8 @@
     ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y0, w, h, r); ctx.fill();
   }
   function render() {
-    ctx.fillStyle = dark ? "#1c2449" : "#a9def5"; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = cosmetics.palette.sky; ctx.fillRect(0, 0, W, H);
+    if (backgroundImage?.complete && backgroundImage.naturalWidth) ctx.drawImage(backgroundImage, 0, 0, W, H);
     if (dark) {
       for (let i = 0; i < stars.length; i += 1) {
         const [sx, sy] = stars[i];
@@ -222,14 +236,14 @@
     const progress = elapsed / level.duration;
     const celestialX = 884 - progress * 792, celestialY = 94 - 17 * Math.sin(Math.PI * progress);
     ctx.beginPath(); ctx.arc(celestialX, celestialY, 30, 0, Math.PI * 2);
-    ctx.fillStyle = dark ? "#fff1c7" : "#ffdb70"; ctx.fill();
-    if (dark) { ctx.beginPath(); ctx.arc(celestialX + 12, celestialY - 9, 27, 0, Math.PI * 2); ctx.fillStyle = "#1c2449"; ctx.fill(); }
-    ctx.fillStyle = dark ? "#29375d" : "#d5ecfa";
+    ctx.fillStyle = cosmetics.palette.celestial; ctx.fill();
+    if (dark) { ctx.beginPath(); ctx.arc(celestialX + 12, celestialY - 9, 27, 0, Math.PI * 2); ctx.fillStyle = cosmetics.palette.sky; ctx.fill(); }
+    ctx.fillStyle = cosmetics.palette.clouds;
     for (let i = 0; i < 7; i += 1) {
       const x = ((i * 257 - elapsed * 18) % 1250 + 1250) % 1250 - 120;
       ctx.beginPath(); ctx.ellipse(x, H * .67 + i % 3 * 38, 110, 28, 0, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = dark ? "#4a5d82" : "#83bfc2"; ctx.fillRect(0, FLOOR, W, H - FLOOR);
+    ctx.fillStyle = cosmetics.palette.ground; ctx.fillRect(0, FLOOR, W, H - FLOOR);
     level.collectibles.forEach((item, index) => {
       if (taken.has(index)) return;
       const x = PX + (item.time - elapsed) * SPEED, cy = item.y * H;
@@ -265,7 +279,7 @@
       ctx.globalAlpha = 1;
     });
     ctx.globalAlpha = invulnerable > 0 && Math.floor(elapsed * 12) % 2 ? .45 : 1;
-    const sprite = sprites[dark ? "dark" : "light"];
+    const sprite = plumeSprite;
     if (sprite.complete && sprite.naturalWidth) {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(sprite, Math.floor(elapsed * 7) % 5 * 32, 0, 32, 32, PX - 32, y - 32, 64, 64);

@@ -19,6 +19,7 @@ const context = vm.createContext({
   storageGet: async key => stored[key] ?? null,
   storageSet: async values => Object.assign(stored, values),
 });
+vm.runInContext(readFileSync(new URL("../theme-catalogue.js", import.meta.url), "utf8"), context);
 vm.runInContext(achievementsSource, context);
 vm.runInContext(
   backgroundSource.slice(

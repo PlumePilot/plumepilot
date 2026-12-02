@@ -560,7 +560,7 @@
         ...achievements.REWARD_SETS.map((set) => {
           const threshold =
             kind === "bar" ? set.barThreshold : set.launcherThreshold;
-          const available = unlocked.has(`${kind}:${set.id}`);
+          const available = globalThis.PlumePilotThemes.rewardAvailable(set, kind, achievementState);
           const active = gamingCosmetics[`${kind}Style`] === set.id;
           const card = document.createElement("article");
           card.className = "reward-card";
@@ -901,7 +901,7 @@
   }
 
   function normalizeVisualStyle(value) {
-    return value === "gaming" ? "gaming" : "standard";
+    return globalThis.PlumePilotThemes.normalizeStyle(value);
   }
 
   function selectedVisualStyle() {
@@ -967,7 +967,7 @@
       radio.checked = radio.value === normalized;
   }
   function renderThemePreference(value) {
-    const normalized = value === "light" || value === "dark" ? value : "system";
+    const normalized = globalThis.PlumePilotThemes.normalizeAppearance(value);
     for (const radio of themePreferenceRadios)
       radio.checked = radio.value === normalized;
   }
