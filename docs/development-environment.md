@@ -102,8 +102,8 @@ Il builder produce Chrome, Edge, Firefox e i sorgenti per AMO. Il primo gruppo c
 
 ## Flusso di lavoro e collaudo manuale
 
-1. Parti da `main`, annota lo SHA e verifica i controlli pertinenti prima della modifica. Crea un branch dedicato.
+1. Usa `main` come base predefinita. Se il maintainer specifica un branch di integrazione, crea da esso i feature branch correlati. Annota lo SHA e verifica i controlli pertinenti prima della modifica.
 2. Esegui i test per il comportamento modificato, quindi i controlli ordinari e la build se la modifica incide sul runtime o sugli strumenti di pacchettizzazione.
 3. Usa il pacchetto del browser di destinazione in un profilo dedicato. Verifica che il popup e il menu fluttuante si aprano, che lingua, tema, layout e preferenze si sincronizzino e persistano, e che l'aggiornamento conservi preferenze, EXP e ricompense.
 4. Verifica in italiano e inglese gli export HTML/PDF, la riapertura offline con note e la conservazione del testo del corso. Controlla l'anteprima sonora sia con il percorso offscreen di Chrome ed Edge sia con il fallback di Firefox. Per cambi mirati verifica anche i percorsi pertinenti su Pegaso, Mercatorum e San Raffaele, senza portare in Codex credenziali, contenuti LMS o dati personali.
-5. Apri una PR verso `main`. Riporta commit, controlli superati o bloccati, browser effettivamente provati, impatto sui dati locali e verifiche ancora a carico del maintainer. Per un collaudo di release usa anche il [verbale di smoke test](store/SMOKE_TEST_REPORT.md).
+5. Apri una PR verso la base concordata, incluso il branch di integrazione specificato dal maintainer. Integra i task dopo validazione e approvazione del maintainer. Il merge dell’integrazione in `main` richiede collaudo completo della release e autorizzazione esplicita. Riporta commit, controlli superati o bloccati, browser effettivamente provati, impatto sui dati locali e verifiche ancora a carico del maintainer. Per un collaudo di release usa anche il [verbale di smoke test](store/SMOKE_TEST_REPORT.md).
