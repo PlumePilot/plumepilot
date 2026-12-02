@@ -17,6 +17,7 @@ const themeSource = readFileSync(new URL("../theme.js", import.meta.url), "utf8"
 const stored = { visualStyle: "standard" };
 const context = vm.createContext({
   storageGet: async key => stored[key] ?? null,
+  storageGetMany: async defaults => ({ ...defaults, ...stored }),
   storageSet: async values => Object.assign(stored, values),
 });
 vm.runInContext(readFileSync(new URL("../theme-catalogue.js", import.meta.url), "utf8"), context);
@@ -40,6 +41,12 @@ assert.equal(gamingResult.accepted, true);
 assert.equal(gamingResult.awardedExp, 25);
 assert.equal(stored.studywingAchievements.totalExp, 25);
 assert.deepEqual(Array.from(stored.studywingAchievements.claimedAchievementIds), ["create-test-collection"]);
+
+stored.extensionTheme = "christmas";
+const christmasResult = await context.claimAchievementUnlocked("discover-autoplay");
+assert.equal(christmasResult.reason, "gaming-inactive");
+assert.equal(stored.studywingAchievements.totalExp, 25);
+assert.equal(stored.visualStyle, "gaming");
 
 const panelTemplateStart = floatingMenuSource.indexOf('<section id="studywing-panel"');
 const headerStart = floatingMenuSource.indexOf('<div class="header">', panelTemplateStart);

@@ -118,6 +118,7 @@
   const playbackErrorRecoveryRadios = [
     ...document.querySelectorAll('input[name="playbackErrorRecovery"]'),
   ];
+  const themeSettings = { visualStyle: "standard", extensionTheme: null, studywingAchievements: null };
   const visualStyleRadios = [
     ...document.querySelectorAll('input[name="visualStyle"]'),
   ];
@@ -806,15 +807,9 @@
     courseProgressThresholdEnabledCheckbox.checked = thresholdEnabled === true;
     autoplayStopAt70EnabledCheckbox.checked = autoplayStopAt70Enabled;
     courseProgressThresholdMarker.hidden = thresholdEnabled !== true;
-    const positionLabels = {
-      top: "sopra",
-      bottom: "sotto",
-      left: t`a sinistra`,
-      right: t`a destra`,
-    };
     const summary = [];
     if (overlayEnabled === true)
-      summary.push(t`Barra ${positionLabels[normalizedPosition]}`);
+      summary.push(menuUx.courseProgressPositionLabel(normalizedPosition));
     if (thresholdEnabled === true) summary.push(t`avviso 70%`);
 
     courseProgressOptionsSummary.textContent = summary.length
@@ -902,28 +897,12 @@
     );
   }
 
-  function normalizeVisualStyle(value) {
-    return globalThis.PlumePilotThemes.normalizeStyle(value);
-  }
-
-  function selectedVisualStyle() {
-    return normalizeVisualStyle(
-      visualStyleRadios.find((radio) => radio.checked)?.value,
-    );
-  }
-
-  function renderVisualStyle(value) {
-    const normalized = normalizeVisualStyle(value);
-    document.documentElement.dataset.visualStyle = normalized;
-    if (
-      normalized !== "gaming" &&
-      document
-        .getElementById("achievementsTab")
-        ?.getAttribute("aria-selected") === "true"
-    )
+  function renderThemeSelection() {
+    const active = globalThis.PlumePilotThemes.resolve(themeSettings);
+    if (active.style !== "gaming" && document.getElementById("achievementsTab")?.getAttribute("aria-selected") === "true") {
       selectPopupTab("courseTab");
-    for (const radio of visualStyleRadios)
-      radio.checked = radio.value === normalized;
+    }
+    for (const radio of visualStyleRadios) radio.checked = radio.value === active.id;
   }
 
   function normalizeMenuSize(value) {
@@ -1280,7 +1259,7 @@
       autoplayStopAt70Enabled: false,
       autoplayStopAt70BypassedCourses: {},
       playbackErrorRecovery: "automatic",
-      visualStyle: "standard",
+      ...themeSettings,
       themePreference: "system",
       menuSize: "medium",
       floatingMenuEnabled: true,
@@ -1290,7 +1269,6 @@
       commissionExamsCapturedAt: null,
       commissionUnseenExamIds: [],
       pegasoActiveOperation: null,
-      studywingAchievements: null,
       gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
       ...soundApi.DEFAULTS,
     },
@@ -1314,7 +1292,8 @@
         result.autoplayStopAt70Enabled,
       );
       renderPlaybackErrorRecovery(result.playbackErrorRecovery);
-      renderVisualStyle(result.visualStyle);
+      for (const key of Object.keys(themeSettings)) themeSettings[key] = result[key];
+      renderThemeSelection();
       renderThemePreference(result.themePreference);
       renderMenuSize(result.menuSize);
       floatingMenuEnabledCheckbox.checked = result.floatingMenuEnabled;
@@ -1473,7 +1452,13 @@
     ) {
       chrome.storage.local.get(soundApi.DEFAULTS, renderSoundPreferences);
     }
-    if (changes.visualStyle) renderVisualStyle(changes.visualStyle.newValue);
+    let themeSelectionChanged = false;
+    for (const key of Object.keys(themeSettings)) {
+      if (!changes[key]) continue;
+      themeSettings[key] = changes[key].newValue;
+      themeSelectionChanged = true;
+    }
+    if (themeSelectionChanged) renderThemeSelection();
     if (changes.studywingAchievements)
       renderAchievements(changes.studywingAchievements.newValue);
     if (changes.gamingCosmetics) {
@@ -1691,10 +1676,11 @@
   for (const radio of visualStyleRadios)
     radio.addEventListener("change", () => {
       if (!radio.checked) return;
-      const visualStyle = selectedVisualStyle();
-      renderVisualStyle(visualStyle);
-      chrome.storage.local.set({ visualStyle }, () => {
-        if (!chrome.runtime.lastError) claimEnabledGamingAchievements();
+      const preferences = globalThis.PlumePilotThemes.selectionPreferences(radio.value);
+      if (!preferences) return;
+      chrome.storage.local.set(preferences, () => {
+        if (chrome.runtime.lastError) renderThemeSelection();
+        else if (radio.value === "gaming") claimEnabledGamingAchievements();
       });
     });
   for (const radio of themePreferenceRadios)

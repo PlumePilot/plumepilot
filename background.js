@@ -228,11 +228,16 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     return api.normalizeState(nextState).unlockedCosmeticIds.filter((id) => !before.has(id));
   }
 
+  async function isGamingActive() {
+    const preferences = await storageGetMany({ visualStyle: "standard", extensionTheme: null });
+    return globalThis.PlumePilotThemes.resolve(preferences).style === "gaming";
+  }
+
   async function claimAchievementUnlocked(achievementId) {
       const api = globalThis.StudyWingAchievements;
       const definition = api.CATALOGUE.find((item) => item.id === achievementId);
       if (!definition) return { accepted: false, reason: "unknown-achievement" };
-      if (await storageGet("visualStyle") !== "gaming") {
+      if (!(await isGamingActive())) {
         return { accepted: false, reason: "gaming-inactive" };
       }
       const stored = await storageGet(api.STATE_KEY);
@@ -291,7 +296,7 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     return serializedAchievement(async () => {
       const snapshot = normalizedLessonCompletionSnapshot(message);
       if (!snapshot) return { accepted: false, reason: "invalid-lesson-snapshot" };
-      const gamingActive = await storageGet("visualStyle") === "gaming";
+      const gamingActive = await isGamingActive();
       if (!gamingActive) return { accepted: false, reason: "gaming-inactive" };
       const achievementState = globalThis.StudyWingAchievements.normalizeState(
         await storageGet(globalThis.StudyWingAchievements.STATE_KEY),
@@ -436,7 +441,7 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
         keys.sort((first, second) => Number(progress[second]?.updatedAt || 0) - Number(progress[first]?.updatedAt || 0));
         for (const key of keys.slice(900)) delete progress[key];
       }
-      const gamingActive = await storageGet("visualStyle") === "gaming";
+      const gamingActive = await isGamingActive();
       if (previous.eligible !== true || !gamingActive || state.totalExp >= api.MAX_EXP) {
         const observedState = api.normalizeState({ ...state, videoChapterProgress: progress });
         await storageSet({ [api.STATE_KEY]: observedState });

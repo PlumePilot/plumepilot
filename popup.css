@@ -2180,3 +2180,8 @@ details[open] > summary > .preference-disclosure-chevron { transform: rotate(225
 html[data-visual-style="gaming"] .preference-macro > summary,
 html[data-visual-style="gaming"] .preference-subsection > summary { text-shadow: 1px 1px 0 var(--sw-pixel-shadow); }
 @media (prefers-reduced-motion: reduce) { .preference-disclosure-chevron { transition: none; } }
+
+:root[data-extension-theme="christmas"] {
+  --sw-xmas-mascot-light: url("assets/gaming/mascot-logo-light.png");
+  --sw-xmas-mascot-dark: url("assets/gaming/mascot-logo-dark.png");
+}

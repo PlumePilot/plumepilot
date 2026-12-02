@@ -3,6 +3,11 @@
   const t = globalThis.PlumePilotLanguage?.translate || ((parts, ...values) => String.raw({ raw: parts }, ...values));
   const localized = globalThis.PlumePilotLanguage?.text || ((text) => text);
 
+  function courseProgressPositionLabel(position) {
+    const labels = { top: "Barra sopra", bottom: "Barra sotto", left: "Barra a sinistra", right: "Barra a destra" };
+    return localized(labels[position]);
+  }
+
   let sharedStyles;
   function loadSharedStyles(style, url) {
     // Fetch in the content-script context rather than relying on a page-owned
@@ -352,6 +357,6 @@
     return { render };
   }
 
-  globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, bindCourseNavigation,
+  globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, courseProgressPositionLabel, bindCourseNavigation,
     bindExpansionScroll, loadSharedStyles, ensureGamingFont, applyActionLayout, createActionAnimations, bindLayoutEditor });
 })();

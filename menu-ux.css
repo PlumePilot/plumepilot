@@ -181,3 +181,268 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
 @media (forced-colors: active) {
   .ux-select { appearance: auto; background-image: none; padding-right: 8px; }
 }
+
+/* The picker lives in both menus and previews the two appearances year-round. */
+.visual-style-choice-list .christmas-choice,
+.preference-options .christmas-choice {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--sw-border);
+  border-radius: 6px;
+}
+.christmas-choice:has(input:checked) { background: var(--sw-surface, var(--sw-elevated)); }
+.christmas-choice-copy { display: grid; gap: 2px; }
+.christmas-choice-copy small { color: var(--ux-muted); font-weight: 500; }
+.christmas-swatches { display: flex; gap: 4px; }
+.christmas-swatches i {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border: 1px solid #967344;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #f4f1e8 0 52%, #245640 52% 78%, #b63440 78%);
+}
+.christmas-swatches i + i { background: linear-gradient(135deg, #142d25 0 56%, #b63440 56% 80%, #ddbb72 80%); }
+
+/* Shared Christmas palette. Only extension roots and their shadow hosts match. */
+:root[data-extension-theme="christmas"], :host([data-extension-theme="christmas"]) {
+  --xmas-canvas: #f4f1e8;
+  --xmas-panel: #fffdf6;
+  --xmas-elevated: #fbf7ea;
+  --xmas-hover: #e8eee1;
+  --xmas-line: #b6c4ac;
+  --xmas-divider: #d3ddce;
+  --xmas-ink: #20342c;
+  --xmas-muted: #4b6255;
+  --xmas-heading: #194533;
+  --xmas-key: #245640;
+  --xmas-button-start: #194533;
+  --xmas-button-end: #2c634b;
+  --xmas-button-hover: #12392a;
+  --xmas-gold: #ddbb72;
+  --xmas-gold-edge: #967344;
+  --xmas-gold-wash: #f8edcf;
+  --xmas-info: #f9f0da;
+  --xmas-red: #942834;
+  --xmas-error: #8d2431;
+  --xmas-error-bg: #f8e4e6;
+  --xmas-success: #21573b;
+  --xmas-success-bg: #e0efde;
+  --xmas-warning: #744615;
+  --xmas-warning-bg: #f7e8c5;
+  --xmas-disabled: #57685c;
+  --xmas-disabled-bg: #e0e5db;
+  --xmas-shadow: rgb(25 69 51 / 22%);
+  --xmas-mascot: var(--sw-xmas-mascot-light);
+  --xmas-emblem: #e0ebdc;
+  --xmas-head-start: #e8eee0;
+  --xmas-head-end: #fff7e2;
+}
+:root[data-extension-theme="christmas"][data-studywing-theme="dark"],
+:host([data-extension-theme="christmas"][data-studywing-theme="dark"]),
+:host([data-extension-theme="christmas"][data-theme="dark"]) {
+  --xmas-canvas: #142d25;
+  --xmas-panel: #172f27;
+  --xmas-elevated: #203d32;
+  --xmas-hover: #2a4d3e;
+  --xmas-line: #587261;
+  --xmas-divider: #3b5749;
+  --xmas-ink: #f4f1e8;
+  --xmas-muted: #c2d4c8;
+  --xmas-heading: #f2d89d;
+  --xmas-key: #a7d6ba;
+  --xmas-button-start: #285a45;
+  --xmas-button-end: #35694f;
+  --xmas-button-hover: #204637;
+  --xmas-gold-edge: #bd9852;
+  --xmas-gold-wash: #383521;
+  --xmas-info: #373522;
+  --xmas-red: #9d2c3b;
+  --xmas-error: #ffb5bc;
+  --xmas-error-bg: #4b2631;
+  --xmas-success: #abdfb8;
+  --xmas-success-bg: #214737;
+  --xmas-warning: #f5d28f;
+  --xmas-warning-bg: #413520;
+  --xmas-disabled: #afc0b5;
+  --xmas-disabled-bg: #30453b;
+  --xmas-shadow: rgb(0 0 0 / 40%);
+  --xmas-mascot: var(--sw-xmas-mascot-dark);
+  --xmas-emblem: #254c3c;
+  --xmas-head-start: #244b3b;
+  --xmas-head-end: #1b392e;
+}
+:root[data-extension-theme="christmas"] {
+  --brand-indigo: var(--xmas-button-start);
+  --brand-purple: var(--xmas-button-end);
+  --brand-purple-dark: var(--xmas-key);
+  --brand-purple-soft: var(--xmas-elevated);
+  --brand-gold: var(--xmas-gold);
+  --brand-gold-dark: var(--xmas-gold-edge);
+  --sw-background: var(--xmas-canvas);
+  --sw-surface: var(--xmas-panel);
+  --sw-surface-elevated: var(--xmas-elevated);
+  --sw-surface-hover: var(--xmas-hover);
+  --sw-border-subtle: var(--xmas-divider);
+  --sw-border-section: var(--xmas-divider);
+  --sw-text-strong: var(--xmas-ink);
+  --sw-text-muted: var(--xmas-muted);
+  --sw-text-soft: var(--xmas-muted);
+  --sw-tab-text: var(--xmas-muted);
+  --sw-gold-surface: var(--xmas-gold-wash);
+  --sw-gold-surface-hover: var(--xmas-hover);
+  --sw-info-surface: var(--xmas-info);
+  --sw-danger: var(--xmas-error);
+  --sw-danger-surface: var(--xmas-error-bg);
+  --sw-success: var(--xmas-success);
+  --sw-success-surface: var(--xmas-success-bg);
+  --sw-paused: var(--xmas-warning);
+  --sw-paused-surface: var(--xmas-warning-bg);
+  --sw-disabled-surface: var(--xmas-disabled-bg);
+  --sw-button-hover-start: var(--xmas-button-hover);
+  --sw-brand-shadow: var(--xmas-shadow);
+  --sw-button-shadow: var(--xmas-shadow);
+  --sw-button-shadow-hover: var(--xmas-shadow);
+}
+:root[data-extension-theme="christmas"], :host([data-extension-theme="christmas"]) {
+  --sw-border: var(--xmas-line);
+  --sw-text: var(--xmas-ink);
+  --sw-heading: var(--xmas-heading);
+  --sw-disabled-text: var(--xmas-disabled);
+  --ux-control-accent: var(--xmas-key);
+}
+:host([data-extension-theme="christmas"]) {
+  --sw-panel: var(--xmas-panel);
+  --sw-divider: var(--xmas-divider);
+  --sw-divider-soft: var(--xmas-divider);
+  --sw-muted: var(--xmas-muted);
+  --sw-accent: var(--xmas-key);
+  --sw-accent-strong: var(--xmas-key);
+  --sw-accent-soft: var(--xmas-hover);
+  --sw-control-text: var(--xmas-ink);
+  --sw-choice-text: var(--xmas-ink);
+  --sw-disabled-border: var(--xmas-line);
+  --sw-disabled-bg: var(--xmas-disabled-bg);
+  --sw-elevated: var(--xmas-elevated);
+  --sw-gold-hover: var(--xmas-gold-wash);
+  --sw-info-text: var(--xmas-muted);
+  --sw-info-bg: var(--xmas-info);
+  --sw-empty-bg: var(--xmas-elevated);
+  --sw-exam-border: var(--xmas-divider);
+  --sw-warning-text: var(--xmas-warning);
+  --sw-warning-bg: var(--xmas-warning-bg);
+  --sw-success-text: var(--xmas-success);
+  --sw-success-bg: var(--xmas-success-bg);
+  --sw-danger-text: var(--xmas-error);
+  --sw-danger-bg: var(--xmas-error-bg);
+  --sw-note-text: var(--xmas-muted);
+  --sw-paused-text: var(--xmas-warning);
+  --sw-running-text: var(--xmas-success);
+  --sw-gold: var(--xmas-gold);
+  --sw-gold-border: var(--xmas-gold-edge);
+  --sw-action-start: var(--xmas-button-start);
+  --sw-action-end: var(--xmas-button-end);
+  --sw-action-hover-start: var(--xmas-button-hover);
+  --sw-action-hover-end: var(--xmas-button-end);
+  --sw-stop: var(--xmas-red);
+  --sw-panel-shadow: var(--xmas-shadow);
+  --sw-overlay-accent: var(--xmas-button-end);
+  --sw-overlay-gold: var(--xmas-gold);
+  --sw-overlay-threshold: var(--xmas-red);
+  --sw-overlay-panel: var(--xmas-panel);
+  --sw-overlay-text: var(--xmas-ink);
+}
+
+:root[data-extension-theme="christmas"] .popup-sticky-header,
+:host([data-extension-theme="christmas"]) .header {
+  background: linear-gradient(112deg, var(--xmas-head-start), var(--xmas-head-end));
+  border-bottom: 1px solid var(--xmas-gold-edge);
+}
+:root[data-extension-theme="christmas"] .popup-sticky-header {
+  padding-inline: 8px;
+  border-radius: 0 0 8px 8px;
+}
+:host([data-extension-theme="christmas"]) .menu-tab[aria-selected="true"] {
+  color: #fff;
+  background: linear-gradient(135deg, var(--xmas-button-start), var(--xmas-button-end));
+}
+:root[data-extension-theme="christmas"] .brand-logo-frame,
+:host([data-extension-theme="christmas"]) :is(.header-logo, .launcher) {
+  background: var(--xmas-emblem);
+  border: 1px solid var(--xmas-gold-edge);
+  box-shadow: 0 2px 6px var(--xmas-shadow);
+}
+:root[data-extension-theme="christmas"] .brand-logo-standard,
+:host([data-extension-theme="christmas"]) :is(.header-logo-standard, .launcher-standard) { display: none; }
+:root[data-extension-theme="christmas"] .brand-logo-gaming,
+:host([data-extension-theme="christmas"]) :is(.header-logo-gaming, .launcher-mascot) {
+  position: absolute;
+  display: block !important;
+  inset: 10% 12% 2%;
+  width: auto;
+  height: auto;
+  background: var(--xmas-mascot) center / contain no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+/* A static, pixel-edged hat drawn over the original Plume artwork. */
+:root[data-extension-theme="christmas"] .brand-logo-frame::after,
+:host([data-extension-theme="christmas"]) :is(.header-logo, .launcher)::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 10% 18% auto auto;
+  width: 42%;
+  height: 34%;
+  background: linear-gradient(to bottom, #b63440 0 65%, #fff8e9 65%);
+  clip-path: polygon(0 66%, 15% 66%, 15% 38%, 34% 38%, 34% 16%, 70% 16%, 70% 0, 90% 0, 90% 40%, 76% 40%, 76% 65%, 100% 65%, 100% 93%, 0 93%);
+  pointer-events: none;
+}
+:root[data-extension-theme="christmas"] :is(.tab-badge, .course-progress-threshold-marker),
+:host([data-extension-theme="christmas"]) :is(.menu-tab-badge, .notification-badge, .course-progress-threshold-marker) {
+  background: var(--xmas-red);
+  color: #fff;
+}
+:root[data-extension-theme="christmas"] :is(.operation-banner, .whats-new-banner),
+:host([data-extension-theme="christmas"]) :is(.ux-operation-banner, .whats-new-banner) {
+  border-color: var(--xmas-gold-edge);
+  background: var(--xmas-gold-wash);
+}
+:root[data-extension-theme="christmas"] :is(.about-action-link, .about-info .about-links a, .about-inline-button, .whats-new-eyebrow) {
+  color: var(--xmas-key);
+}
+:root[data-extension-theme="christmas"] .ux-primary:hover:not(:disabled),
+:host([data-extension-theme="christmas"]) .ux-primary:hover:not(:disabled) {
+  background: var(--xmas-button-start);
+}
+:root[data-extension-theme="christmas"] .ux-select,
+:host([data-extension-theme="christmas"]) .ux-select {
+  background-image:
+    linear-gradient(45deg, transparent 39%, var(--xmas-key) 40% 61%, transparent 62%),
+    linear-gradient(-45deg, transparent 39%, var(--xmas-key) 40% 61%, transparent 62%);
+  background-size: 6px 6px;
+  background-position: right 15px center, right 10px center;
+}
+:root[data-extension-theme="christmas"] .course-progress-options-menu summary small,
+:host([data-extension-theme="christmas"]) .course-progress-options-menu summary small {
+  white-space: normal;
+  text-align: right;
+}
+:host([data-extension-theme="christmas"][data-theme]) .toast strong { color: var(--xmas-heading); }
+:root[data-extension-theme="christmas"] :is(button, input, select, summary, a):focus-visible,
+:host([data-extension-theme="christmas"]) :is(button, input, select, summary, a):focus-visible {
+  outline: 2px solid var(--xmas-key);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-extension-theme="christmas"] .tab-button,
+  :host([data-extension-theme="christmas"]) :is(.launcher, .menu-tab) { transition: none; }
+}
+@media (forced-colors: active) {
+  :root[data-extension-theme="christmas"] .ux-select,
+  :host([data-extension-theme="christmas"]) .ux-select { background-image: none; }
+}

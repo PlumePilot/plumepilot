@@ -9,7 +9,22 @@ vm.runInContext(read("achievements.js"), context);
 const themes = context.PlumePilotThemes;
 const achievements = context.StudyWingAchievements;
 for (const definition of themes.THEMES) assert.equal(themes.isAvailable(definition, null), true);
-assert.equal(themes.THEMES.length, 2, "Only complete Standard/Gaming definitions are shipped");
+const christmas = themes.THEMES.find(theme => theme.id === "christmas");
+assert.equal(christmas.availability, "free");
+assert.equal(christmas.labels.it, "Natale");
+assert.equal(christmas.labels.en, "Christmas");
+assert.equal(themes.resolve({}).id, "standard", "Legacy installations never opt in");
+const legacy = { visualStyle: "gaming", themePreference: "system", gamingCosmetics: { barStyle: "parchment" } };
+const festive = { ...legacy, ...themes.selectionPreferences("christmas") };
+assert.equal(festive.visualStyle, "gaming");
+assert.equal(festive.gamingCosmetics, legacy.gamingCosmetics);
+assert.equal(themes.resolve(festive, false).id, "christmas");
+assert.equal(themes.resolve(festive, false).style, "standard");
+assert.equal(themes.resolve(festive, true).appearance, "dark");
+assert.equal(themes.resolve({ ...festive, themePreference: "light" }, true).appearance, "light");
+assert.equal(themes.resolve({ ...festive, ...themes.selectionPreferences("gaming") }).id, "gaming");
+assert.equal(themes.resolve({ ...festive, ...themes.selectionPreferences("standard") }).id, "standard");
+assert.equal(themes.selectionPreferences("invalid"), null);
 const state = { totalExp: 75, unlockedCosmeticIds: ["bar:parchment"] };
 const before = JSON.stringify(state);
 for (const set of achievements.REWARD_SETS) {
@@ -59,7 +74,7 @@ for (const current of [main, other]) assert.equal(current.root.dataset.studywing
 const floatingSource = read("floating-menu.js");
 vm.runInContext(`const settings = ${JSON.stringify(saved)}; const systemTheme = { matches: false };
 const host = { dataset: {} }; const progressOverlayHost = { dataset: {} };
-${floatingSource.slice(floatingSource.indexOf("  function applyTheme()"), floatingSource.indexOf("  function normalizeVisualStyle"))}
+${floatingSource.slice(floatingSource.indexOf("  function activeTheme()"), floatingSource.indexOf("  function canPlayMascotIdle()"))}
 applyTheme(); globalThis.floatingHost = host;`, context);
 assert.equal(context.floatingHost.dataset.studywingTheme, "dark");
 assert.equal(context.floatingHost.dataset.extensionTheme, main.root.dataset.extensionTheme);
@@ -68,6 +83,14 @@ const images = [];
 context.Image = class { set src(value) { this.source = value; images.push(value); } };
 vm.runInContext(read("pausa/theme.js"), context);
 const adapter = context.PlumePilotPausaTheme;
+for (const appearance of ["light", "dark"]) {
+  const festiveGame = adapter.configuration(themes.resolve({ extensionTheme: "christmas", themePreference: appearance }));
+  const originalGame = adapter.configuration(themes.resolve({ themePreference: appearance }));
+  assert.equal(festiveGame.id, "christmas");
+  assert.deepEqual(festiveGame.assets, originalGame.assets);
+  assert.deepEqual(festiveGame.palette, originalGame.palette);
+  assert.equal(festiveGame.background, originalGame.background);
+}
 const active = themes.resolve({ extensionTheme: seasonal.id, themePreference: "dark" }, false, catalogue);
 const config = adapter.configuration(active);
 assert.equal(config.assets.plume.source, "assets/test-dark.png");

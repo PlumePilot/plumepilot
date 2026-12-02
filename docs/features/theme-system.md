@@ -2,17 +2,23 @@
 
 ## Fonti di verità
 
-`theme-catalogue.js` espone `PlumePilotThemes`. Il catalogo di produzione contiene Standard e Gaming, entrambi gratuiti. Le etichette sono disponibili in italiano e inglese. I selettori e le anteprime esistenti conservano la propria interfaccia. Le definizioni stagionali sintetiche vivono soltanto nei test.
+`theme-catalogue.js` espone `PlumePilotThemes`. Il catalogo di produzione offre Standard, Gaming e Natale, denominato Christmas in inglese. I tre stili usano gli stessi controlli per l’aspetto Sistema, Chiaro e Scuro. Natale è disponibile tutto l’anno e la sua scheda mostra entrambe le palette e l’indicazione che è gratuito.
 
-La preferenza `themePreference` conserva i valori `system`, `light`, `dark`. `visualStyle` conserva `standard` e `gaming`. Un futuro selettore completo potrà salvare `extensionTheme` con l'identificatore di una definizione del catalogo. In sua assenza si usa lo stile esistente. Identificatori sconosciuti o temi indisponibili ricadono sullo stile esistente, senza riscrivere lo storage. Il dataset `extensionTheme` identifica il tema risolto, mentre `studywingTheme` continua a controllare il CSS chiaro/scuro dei menu.
+La preferenza `themePreference` conserva i valori `system`, `light`, `dark`. `visualStyle` conserva l’ultimo stile Standard o Gaming. Il selettore salva solo `extensionTheme: "christmas"` quando si sceglie Natale. Scegliere Standard o Gaming scrive in modo atomico il relativo `visualStyle` e azzera `extensionTheme`. Installazioni precedenti e identificatori sconosciuti continuano a usare lo stile salvato.
 
-I temi condividono una definizione con varianti `light` e `dark`, selezionate dalla preferenza di aspetto già presente. Questo mantiene il controllo Sistema e limita la duplicazione dei metadati. I futuri CSS stagionali useranno insieme il dataset del tema e quello dell'aspetto, conservando i token CSS esistenti come base.
+Il dataset `extensionTheme` identifica lo stile risolto e `studywingTheme` controlla l’aspetto chiaro/scuro. La risoluzione di Natale usa la struttura e la tipografia Standard. Il dataset `visualStyle` riflette lo stile effettivo, così i fogli di stile Gaming e il font Pixelify Sans si applicano quando è selezionato Gaming. I builder HTML, PDF ed EPUB continuano a leggere l’aspetto chiaro/scuro per la propria UI. I token festivi sono circoscritti ai menu e all’overlay.
+
+## Palette e accessibilità
+
+`menu-ux.css` contiene i token condivisi per le superfici crema e verde bosco, i bordi oro caldo e gli accenti rossi. Le regole corrispondono solo alla radice dell’estensione o al relativo host Shadow DOM. L’overlay usa lo stesso foglio locale. Il cappello statico e i campioni chiaro/scuro sono forme e gradienti CSS. Riutilizzano le immagini Plume in `assets/gaming/mascot-logo-light.png` e `assets/gaming/mascot-logo-dark.png` con i file originali conservati.
+
+I colori delle azioni, degli stati e del focus restano distinti. I controlli nativi conservano la navigazione da tastiera e i tre formati del menu. Il tema non avvia lavori periodici. Il movimento ridotto disabilita le transizioni decorative di schede e launcher. Le fixture verificano le coppie di contrasto dei token e producono immagini per il collaudo visivo.
 
 ## Disponibilità e progressione
 
 `isAvailable` legge una politica `free` oppure `exp`. Una definizione EXP indica una soglia o un `rewardId` già sbloccato. Una definizione gratuita rimane disponibile indipendentemente da data ed EXP. Le funzioni leggono lo stato e restituiscono la scelta, senza modificarlo.
 
-Le ricompense attuali riguardano barra e launcher, con identificatori `bar:<id>` e `launcher:<id>`. `achievements.js` conserva catalogo, soglie, normalizzazione e chiave `studywingAchievements`. `gamingCosmetics`, EXP, ricompense consegnate e condizioni di assegnazione restano gestiti dal percorso esistente. `rewardAvailable` riusa le medesime regole sia nella normalizzazione sia nelle schede dei due menu. La selezione di un futuro tema gratuito utilizzerà soltanto `extensionTheme`.
+Le ricompense attuali riguardano barra e launcher, con identificatori `bar:<id>` e `launcher:<id>`. `achievements.js` conserva catalogo, soglie, normalizzazione e chiave `studywingAchievements`. `gamingCosmetics`, EXP, ricompense consegnate e condizioni di assegnazione restano gestiti dal percorso esistente. `rewardAvailable` riusa le medesime regole sia nella normalizzazione sia nelle schede dei due menu. La selezione di Natale modifica soltanto `extensionTheme`. Il background verifica lo stile effettivo prima di assegnare EXP, quindi Natale conserva lo stato Gaming per il ritorno a quello stile.
 
 ## Sincronizzazione
 
@@ -34,9 +40,7 @@ Le prossime decorazioni, particelle e animazioni ambientali dovranno usare un pa
 
 ## Prossime attività
 
-Per XMAS-01 aggiungere una sola definizione gratuita completa con etichette IT/EN, i token CSS e un selettore condiviso che scrive `extensionTheme`. Collegare alle varianti chiare e scure la preferenza di aspetto esistente. Verificare che un cambio Standard/Gaming abbia un comportamento esplicito rispetto alla scelta stagionale prima di esporla.
-
-Per XMAS-02 aggiungere gli asset locali e le due varianti di Pausa?, conservando formato dei fogli sprite, hitbox, fisica e punteggio. Verificare tutti i fallback e i cambi durante una partita.
+Per XMAS-02 aggiungere `variants.light.pausa` e `variants.dark.pausa` alla definizione `christmas`, con gli asset locali sotto `pausa/assets/`, conservando formato dei fogli sprite, hitbox, fisica e punteggio. Verificare tutti i fallback e i cambi durante una partita.
 
 Per XMAS-03 aggiungere il passaggio decorativo dietro il gameplay. La slitta futura appartiene esclusivamente alla variante scura, deve essere piccola, distante, lenta e occasionale. Il renderer dovrà rispettare `prefers-reduced-motion`, sospendere il lavoro quando la pagina non è visibile e riusare il ciclo esistente. Contrastare e misurare gli effetti su dispositivi lenti prima del collaudo finale.
 
@@ -46,12 +50,14 @@ Eseguire setup, controllo sintattico e `node --test tests/*.mjs`, poi build e va
 
 Il maintainer verifica i pacchetti installati in Chrome, Edge e Firefox, i cambi in entrambe le direzioni fra menu e gioco aperto, la preferenza Sistema, i dati salvati da 2.36.0, l'italiano e l'inglese, ricompense bloccate e già disponibili, export offline e audio. Le fixture Node simulano DOM e API. Il collaudo browser e LMS va registrato separatamente.
 
+Le schermate IT/EN dei due menu e dei tre formati sono nella [galleria di collaudo](christmas-theme-preview/README.md).
+
 ## English reference
 
-`theme-catalogue.js` owns theme metadata and read-only availability rules. Standard and Gaming remain the two production definitions. Existing `themePreference` and `visualStyle` values retain their meaning. Future complete themes can use `extensionTheme`, with light/dark variants resolved through the existing appearance preference. Invalid or unavailable IDs fall back without writing storage.
+`theme-catalogue.js` defines Standard, Gaming, and Christmas. The free `christmas` selection is available throughout the year and uses the existing System, Light, or Dark appearance preference. Selecting Christmas writes `extensionTheme` while retaining the last `visualStyle`. Returning to Standard or Gaming atomically clears `extensionTheme` and selects the corresponding `visualStyle`. Unknown IDs and older installations fall back to their saved style. Both menus and the course overlay synchronize through extension storage.
 
-Free themes have no calendar or EXP requirement. Existing bar/launcher rewards keep their IDs, thresholds and persisted achievement state. Both menus use the shared reward availability rule. Theme selection never writes achievement state.
+Free themes have no calendar or EXP requirement. Existing bar/launcher rewards keep their IDs, thresholds and persisted achievement state. Both menus use the shared reward availability rule. Theme selection never writes achievement state. The background uses the effective style for EXP eligibility and Christmas preserves the stored Gaming rewards. The shared `menu-ux.css` palette uses scoped selectors, static decorations, visible focus, and existing reduced-motion preferences. Export builders use their existing light and dark styling.
 
 Pausa? reads shared preferences and updates an open game through storage events. `pausa/theme.js` accepts local sprite overrides, a background image and a validated palette. Missing sprites load the original image, and missing backgrounds retain the original sky. Cosmetic configuration cannot change physics, collision geometry, scoring or progression. The game retains one engine and animation loop.
 
-Future Christmas work should add one complete free definition and bilingual selection UI, then local light/dark art, then decorative rendering behind gameplay. Dark-only distant sleigh animation must respect reduced motion and visibility. Sound variations belong in the existing sound effect path. Tests cover availability, legacy preferences, EXP preservation, synchronization, asset fallback and identical deterministic gameplay outcomes. Installed Chrome, Edge, Firefox and LMS checks remain the maintainer's responsibility.
+For XMAS-02, add local light and dark game art to `variants.light.pausa` and `variants.dark.pausa` on the existing `christmas` definition. XMAS-03 adds decorative rendering behind gameplay. Dark-only distant sleigh animation must respect reduced motion and visibility. Sound variations belong in the existing sound effect path. Tests cover availability, legacy preferences, EXP preservation, synchronization, asset fallback and identical deterministic gameplay outcomes. Installed Chrome, Edge, Firefox and LMS checks remain the maintainer's responsibility.
