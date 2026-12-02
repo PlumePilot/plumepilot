@@ -28,22 +28,28 @@ Pausa? viene aperto tramite l'URL locale già utilizzato da entrambi i menu e le
 
 ## Confine cosmetico del gioco
 
-`pausa/theme.js` converte il tema attivo in una configurazione con le sole proprietà supportate. `pausa/game.js` conserva motore e stato del livello. Una variante può fornire `pausa.assets`, `pausa.palette`, `pausa.background` e `pausa.celestial`.
+`pausa/theme.js` converte il tema attivo in una configurazione con le sole proprietà supportate. `pausa/game.js` conserva motore e stato del livello. Ogni variante può configurare immagini, palette e decorazioni.
 
 - Le chiavi delle immagini sono `plume`, `dispensa`, `test`, `obiettivo`, `books`, `cloud` e `pencil`. Le sostituzioni devono rispettare dimensioni, frame e ancoraggi degli sprite originali. Gli accessori possono essere integrati negli sprite preservandone la geometria.
 - `palette` accetta colori esadecimali a sei cifre per `sky`, `celestial`, `clouds` e `ground`. L'interfaccia HTML mantiene il proprio CSS light/dark, estendibile tramite il dataset del tema.
 - `background` è un’immagine locale facoltativa che sostituisce cielo, stelle, nuvole e terreno. Se manca o fallisce il caricamento, il renderer usa la scena originale. Ogni sprite di gioco personalizzato ha il proprio percorso di fallback e mantiene le forme geometriche sostitutive esistenti.
 - `celestial` è uno sprite locale trasparente associato allo sfondo. Il renderer lo disegna sul percorso originale del sole o della luna usando `elapsed / level.duration`. Se lo sprite manca, disegna il sole o la luna originali. Se manca lo sfondo, usa anche l’oggetto celeste originale.
+- `snow` accetta `count` e `color` in formato RGBA esadecimale a otto cifre. Il numero di particelle è limitato a 40.
+- `sleigh` accetta un percorso locale `source`, un istante `start` e una `duration` positiva in secondi di gioco. La finestra identifica un solo attraversamento.
 
 I percorsi sono relativi a `pausa/` e limitati alle directory degli asset locali. I percorsi remoti e gli attraversamenti di directory vengono scartati. I colori sono validati prima dell'uso. Il gioco prepara la variante richiesta conservando la scena visibile. Quando gli asset terminano il caricamento o passano al fallback, applica insieme la nuova immagine e l’aspetto dell’interfaccia. Le due scene condividono le immagini comuni durante la transizione. Il gioco rilascia sorgenti e riferimenti che non appartengono più alla scena visibile o in preparazione. Il cambio di tema riusa il ciclo di animazione esistente.
 
-Le prossime decorazioni, particelle e animazioni ambientali dovranno usare un passaggio cosmetico del renderer già esistente e il suo tempo di frame. Le variazioni sonore dovranno passare da `effect` rispettando il pulsante audio e il volume. Questi punti consentono di estendere la presentazione mantenendo un solo motore. I campi di gioco vengono ignorati dal convertitore cosmetico.
+Le decorazioni si disegnano in `renderEnvironment`, dopo `renderBackground` e prima degli oggetti di gioco. Riusa la configurazione per variante e il tempo `elapsed` per aggiungere effetti. Inizializza i dati deterministici all’occorrenza e riusali tra i frame. Mantieni gli effetti indipendenti da fisica, input, casualità del livello, audio e punteggio. Il convertitore cosmetico ignora i campi di gioco.
 
 ## Ambienti invernali
 
-Le varianti `christmas` usano `pausa/assets/christmas/winter-light.png` e `winter-dark.png`. Entrambe le scene opache da 480 × 200 mantengono le montagne e i pini innevati e sono disegnate sul canvas da 960 × 400 con ingrandimento nearest-neighbor di 2×. Quella notturna riserva spazio sopra le montagne per la futura slitta. Il sole diurno (`sun.png`, 41 × 41) e la luna notturna (`moon.png`, 35 × 35) conservano i rispettivi aloni in sprite trasparenti con lo stesso ingrandimento. Si spostano da destra a sinistra lungo l’arco originale dietro agli oggetti di gioco. La pausa congela la posizione e il cambio di aspetto mantiene l’avanzamento. L’indicatore rimane attivo con movimento ridotto. La UI di Pausa? segue i colori festivi mediante selettori limitati a `christmas`.
+Le varianti `christmas` usano `pausa/assets/christmas/winter-light.png` e `winter-dark.png`. Entrambe le scene opache da 480 × 200 mantengono le montagne e i pini innevati e sono disegnate sul canvas da 960 × 400 con ingrandimento nearest-neighbor di 2×. Il sole diurno (`sun.png`, 41 × 41) e la luna notturna (`moon.png`, 35 × 35) conservano i rispettivi aloni in sprite trasparenti con lo stesso ingrandimento. Si spostano da destra a sinistra lungo l’arco originale dietro agli oggetti di gioco. La pausa congela la posizione e il cambio di aspetto mantiene l’avanzamento. L’indicatore rimane attivo con movimento ridotto. La UI di Pausa? segue i colori festivi mediante selettori limitati a `christmas`.
 
 Gli sfondi e gli sprite celesti sono artwork originali per PlumePilot, distribuiti con licenza GPL-3.0-only. La sorgente è `scripts/build-pausa-christmas-art.py`. Rimangono in uso i fogli animati originali di Plume con cinque fotogrammi da 32 × 32 e gli sprite originali di oggetti e ostacoli. Per una variante animata di Natale serve un foglio compatibile a cinque fotogrammi.
+
+Entrambe le varianti Natale hanno 26 fiocchi da 1–3 pixel con due opacità. Scendono a 8–20 pixel al secondo con una leggera deriva laterale. Solo Natale scuro aggiunge la silhouette della slitta di Babbo Natale con tre renne. Il PNG trasparente originale `pausa/assets/christmas/sleigh.png` misura 108 × 19 pixel e occupa 385 byte. È distribuito con licenza GPL-3.0-only e si rigenera con `scripts/build-pausa-christmas-art.py`. La silhouette occupa il 22,5% della larghezza del canvas a 2×. Passa sopra la luna da destra a sinistra fra il secondo 32 e il secondo 43 del livello.
+
+L’immagine facoltativa della slitta si carica quando Natale scuro è visibile e il movimento è consentito. Il caricamento lascia il gioco utilizzabile. Un errore lascia la scena attiva con la neve e la luna. Il cambio di tema, il movimento ridotto e la chiusura rilasciano il riferimento quando non serve più. Il tempo del livello fissa la posizione anche durante la pausa e i cambi in partita. Il renderer salta i due effetti quando la pagina è nascosta o il sistema richiede movimento ridotto. Riprova riporta il tempo a zero e rende possibile il passaggio una volta nel nuovo livello.
 
 ## Budget di prestazioni e memoria
 
@@ -51,7 +57,7 @@ Gli sfondi e gli sprite celesti sono artwork originali per PlumePilot, distribui
 - Mantieni gli asset natalizi aggiuntivi sotto 1 MB compresso e i pixel decodificati della variante attiva sotto 4 MiB. Stima l’impronta delle immagini RGBA con `larghezza × altezza × 4` e riporta separatamente le misure effettive disponibili.
 - Carica la variante selezionata, condividi le risorse comuni e rilascia quelle superate. Riusa il ciclo di rendering ed evita allocazioni per fotogramma, nuovi canvas, dipendenze e filtri costosi senza misure che li giustifichino.
 - Confronta dimensioni compresse, tempo CPU per frame e memoria su una partita equivalente. Indica metodo, browser, scenario e limiti dei contatori.
-- Disegna gli effetti ambientali immediatamente dopo `renderBackground` e prima degli oggetti di gioco. XMAS-03 può riusare i frame esistenti per neve leggera e una slitta piccola, lenta, distante e occasionale, esclusiva di Natale scuro. Rispetta `prefers-reduced-motion` e la visibilità della pagina. Una sospensione o un cambio tema deve lasciare separati gli effetti da fisica, collisioni e punteggio.
+- Salta il passaggio decorativo se la pagina è nascosta, se il tema visibile è privo di effetti o se `prefers-reduced-motion` è attivo. Un cambio di preferenza si applica al frame successivo. Mantieni l’indicatore celeste nel passaggio dello sfondo.
 
 ## Verifica
 
@@ -61,7 +67,7 @@ Il maintainer verifica i pacchetti installati in Chrome, Edge e Firefox, i cambi
 
 Le schermate IT/EN dei due menu e dei tre formati sono nella [galleria di collaudo](christmas-theme-preview/README.md).
 
-Le schermate del minigioco e le misure comparative sono nella [galleria Pausa?](christmas-pausa-preview/README.md).
+Le schermate del minigioco e le misure di XMAS-02 sono nella [galleria Pausa?](christmas-pausa-preview/README.md). Le catture con effetti attivi, la registrazione e il confronto con XMAS-02 sono nella [galleria XMAS-03](christmas-animations-preview/README.md).
 
 ## English reference
 
@@ -75,4 +81,8 @@ The `christmas` entries under `variants.light.pausa` and `variants.dark.pausa` u
 
 Reuse the 960 × 400 Canvas 2D renderer and prefer a 480 × 200 scene with 2× nearest-neighbor scaling. Target under 1 MB of combined compressed Christmas artwork and 4 MiB of added decoded graphics per active variant. Load the selected variant, share common images, release obsolete references, and reuse the render loop. Compare measurements against equivalent flight scenarios and report timing and memory separately from pixel estimates.
 
-XMAS-03 can render snowfall and the dark-only distant sleigh immediately after `renderBackground`, behind every gameplay object. Respect reduced motion and page visibility and keep effects independent of level and scoring state. The browser fixture checks equivalent gameplay and the installed Chrome, Edge, Firefox, and LMS checks remain part of maintainer testing.
+The catalogue configures `snow` with `count` and an eight-digit RGBA hex `color`. Both Christmas variants draw 26 deterministic 1–3 pixel flakes at two opacities, falling at 8–20 pixels per second with slight horizontal drift. The adapter caps snowfall at 40 particles. The dark variant configures `sleigh` with a local `source`, `start` in game seconds, and a positive `duration`. One right-to-left crossing runs from second 32 to second 43. The 108 × 19 original transparent PNG is 385 bytes and displays at 2× above the moon. It is GPL-3.0-only artwork generated by `scripts/build-pausa-christmas-art.py`.
+
+The sleigh loads when Christmas Dark is visible and motion is allowed. It can fail silently while the snow and moon continue. The game releases unused references on theme changes, reduced motion, and close. Both effects use the existing game clock, freeze during pause, and resume at the same progress after theme changes. A replay restarts the clock. The environmental pass skips both effects when the page is hidden or reduced motion is enabled. The celestial indicator still follows the game clock.
+
+For future effects, draw in `renderEnvironment` immediately after `renderBackground` and before gameplay objects. Reuse the active configuration, images, clock and deterministic particle data. Keep effects independent of physics, input, gameplay randomness, audio and scoring. The browser fixture compares complete flights with effects enabled and disabled. Installed Chrome, Edge, Firefox, and LMS checks remain part of maintainer testing. [XMAS-03 gallery and measurements](christmas-animations-preview/README.md)

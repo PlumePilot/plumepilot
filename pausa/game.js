@@ -15,8 +15,10 @@
   const card = document.getElementById("card");
   const soundButton = document.getElementById("sound");
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const themeSettings = {};
   const imageResources = new Map();
+  const snowParticles = [];
   let visibleTheme, pendingTheme;
   // Fixed, uneven star positions; no random jump between animation frames.
   const stars = [];
@@ -48,7 +50,7 @@
       imageResources.set(key, resource);
     }
     theme.resources.add(resource);
-    return resource.image;
+    return resource;
   }
 
   function releaseUnusedImages() {
@@ -70,20 +72,35 @@
     pendingTheme = null;
     document.documentElement.dataset.theme = visibleTheme.appearance;
     document.documentElement.dataset.extensionTheme = visibleTheme.id;
+    syncSleigh();
     releaseUnusedImages();
   }
 
+  function syncSleigh() {
+    if (!visibleTheme?.sleigh) return;
+    if (!reducedMotion.matches) {
+      // Optional artwork loads after the visible scene has been applied.
+      visibleTheme.sleighResource ||= retainImage(visibleTheme, visibleTheme.sleigh.source, null);
+    } else if (visibleTheme.sleighResource) {
+      visibleTheme.resources.delete(visibleTheme.sleighResource);
+      visibleTheme.sleighResource = null;
+      releaseUnusedImages();
+    }
+  }
+
   function resolveTheme() {
+    if (state === "closed") return;
     const active = globalThis.PlumePilotThemes.resolve(themeSettings, systemTheme.matches);
     const key = `${active.id}/${active.appearance}`;
     if (key === (pendingTheme || visibleTheme)?.key) return;
     const cosmetics = globalThis.PlumePilotPausaTheme.configuration(active);
-    const theme = { key, id: active.id, appearance: active.appearance, resources: new Set(), art: {}, palette: cosmetics.palette };
+    const theme = { key, id: active.id, appearance: active.appearance, resources: new Set(), art: {},
+      palette: cosmetics.palette, snow: cosmetics.snow, sleigh: cosmetics.sleigh };
     for (const [name, { source, fallback }] of Object.entries(cosmetics.assets)) {
-      theme.art[name] = retainImage(theme, source, fallback);
+      theme.art[name] = retainImage(theme, source, fallback).image;
     }
-    theme.background = cosmetics.background ? retainImage(theme, cosmetics.background, null) : null;
-    theme.celestial = cosmetics.celestial ? retainImage(theme, cosmetics.celestial, null) : null;
+    theme.background = cosmetics.background ? retainImage(theme, cosmetics.background, null).image : null;
+    theme.celestial = cosmetics.celestial ? retainImage(theme, cosmetics.celestial, null).image : null;
     pendingTheme = theme;
     releaseUnusedImages();
     showReadyTheme();
@@ -120,6 +137,7 @@
     resolveTheme();
   }
   systemTheme.addEventListener("change", resolveTheme);
+  reducedMotion.addEventListener("change", syncSleigh);
 
   function tone(frequency, duration, type = "sine", delay = 0, volume = .065) {
     if (!soundEnabled) return;
@@ -175,7 +193,13 @@
     for (const kind of Object.keys(totals)) totals[kind] = 0;
     updateHud(); state = "playing"; overlay.hidden = true; effect("doubleChirp");
   }
-  function close() { state = "closed"; audioContext?.close(); window.close(); }
+  function close() {
+    state = "closed";
+    visibleTheme = pendingTheme = null;
+    releaseUnusedImages();
+    audioContext?.close();
+    window.close();
+  }
   function pause() {
     if (state === "playing") {
       state = "paused";
@@ -301,12 +325,45 @@
     ctx.fillStyle = palette.ground; ctx.fillRect(0, FLOOR, W, H - FLOOR);
   }
 
+  function renderEnvironment({ snow, sleigh, sleighResource }) {
+    if (document.hidden || reducedMotion.matches) return;
+    const sprite = sleighResource?.image;
+    if (sprite?.complete && sprite.naturalWidth && elapsed > sleigh.start && elapsed < sleigh.start + sleigh.duration) {
+      const progress = (elapsed - sleigh.start) / sleigh.duration;
+      const width = sprite.naturalWidth * 2;
+      const x = Math.round(W - (W + width) * progress);
+      if (x < W && x + width > 0) {
+        // The sprite fits above the moon's orbit.
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(sprite, x, 4, width, sprite.naturalHeight * 2);
+      }
+    }
+    if (!snow) return;
+    // Fixed seeds spread the flakes around the canvas without using gameplay randomness.
+    while (snowParticles.length < snow.count) {
+      const index = snowParticles.length;
+      snowParticles.push({
+        x: (index * 239 + 91) % W, y: (index * 153 + 52) % H,
+        drift: 2 + index % 5, fall: 8 + (index * 7) % 13,
+        size: index % 11 === 0 ? 3 : index % 3 === 0 ? 1 : 2,
+      });
+    }
+    ctx.fillStyle = snow.color;
+    ctx.globalAlpha = .65;
+    const half = Math.floor(snow.count / 2);
+    for (let index = 0; index < snow.count; index += 1) {
+      if (index === half) ctx.globalAlpha = 1;
+      const { x, y, drift, fall, size } = snowParticles[index];
+      ctx.fillRect(Math.floor((x + drift * elapsed) % W), Math.floor((y + fall * elapsed) % H), size, size);
+    }
+  }
+
   function render() {
     if (!visibleTheme) return;
     const { art, appearance } = visibleTheme;
     const dark = appearance === "dark";
     renderBackground(visibleTheme);
-    // Environmental effects belong here, behind every gameplay object.
+    if (visibleTheme.snow || visibleTheme.sleigh) renderEnvironment(visibleTheme);
     level.collectibles.forEach((item, index) => {
       if (taken.has(index)) return;
       const x = PX + (item.time - elapsed) * SPEED, cy = item.y * H;

@@ -92,6 +92,10 @@ for (const appearance of ["light", "dark"]) {
   assert.deepEqual(festiveGame.palette, originalGame.palette);
   assert.equal(originalGame.background, null);
   assert.equal(originalGame.celestial, null);
+  assert.equal(originalGame.snow, null);
+  assert.equal(originalGame.sleigh, null);
+  assert.equal(festiveGame.snow.count, 26);
+  assert.match(festiveGame.snow.color, /^#[\da-f]{8}$/);
   assert.equal(festiveGame.background, `assets/christmas/winter-${appearance}.png`);
   const background = readFileSync(new URL(`../pausa/${festiveGame.background}`, import.meta.url));
   assert.equal(background.toString("hex", 0, 8), "89504e470d0a1a0a");
@@ -104,6 +108,16 @@ for (const appearance of ["light", "dark"]) {
   assert.equal(celestial.readUInt32BE(16), size);
   assert.equal(celestial.readUInt32BE(20), size);
   assert.equal(celestial[25], 6, "The celestial sprite has an RGBA channel");
+  if (appearance === "light") {
+    assert.equal(festiveGame.sleigh, null);
+  } else {
+    assert.equal(festiveGame.sleigh.source, "assets/christmas/sleigh.png");
+    assert.equal(festiveGame.sleigh.start, 32);
+    assert.equal(festiveGame.sleigh.duration, 11);
+    const sleigh = readFileSync(new URL(`../pausa/${festiveGame.sleigh.source}`, import.meta.url));
+    assert.deepEqual([sleigh.readUInt32BE(16), sleigh.readUInt32BE(20), sleigh[25]], [108, 19, 6]);
+    assert.ok(sleigh.length < 1024, "Keep the transparent sleigh sprite compact");
+  }
 }
 const manifest = JSON.parse(read("manifest.json"));
 const mascotHashes = {
@@ -129,11 +143,19 @@ assert.equal(images.length, 2, "Try each source exactly once");
 const invalid = adapter.configuration({ id: "synthetic", appearance: "light", cosmetics: {
   assets: { plume: "https://example.com/image.png", pencil: "assets/../../secret.png" },
   palette: { sky: "url(https://example.com)" }, celestial: "https://example.com/moon.png", speed: 500, score: 100,
+  snow: { count: 25, color: "transparent" }, sleigh: { source: "https://example.com/sleigh.png", start: 5, duration: 10 },
 } });
 assert.equal(invalid.assets.plume.source, "../assets/gaming/mascot-idle-light.png");
 assert.equal(invalid.assets.pencil.source, "assets/enemy-pencil.png");
 assert.equal(invalid.palette.sky, "#a9def5");
 assert.equal(invalid.celestial, null);
+assert.equal(invalid.snow, null);
+assert.equal(invalid.sleigh, null);
+const excessive = adapter.configuration({ id: "synthetic", appearance: "dark", cosmetics: {
+  snow: { count: 200, color: "#ffffffe0" }, sleigh: { source: "assets/christmas/sleigh.png", start: 10, duration: 0 },
+} });
+assert.equal(excessive.snow.count, 40);
+assert.equal(excessive.sleigh, null);
 assert.equal(invalid.speed, undefined);
 assert.equal(invalid.score, undefined);
 assert.equal(JSON.stringify(state), before);

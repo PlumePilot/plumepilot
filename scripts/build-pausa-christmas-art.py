@@ -1,4 +1,4 @@
-"""Draw Pausa? winter backdrops and transparent celestial sprites at 1×."""
+"""Draw Pausa? winter backdrops and transparent sprites at 1×."""
 
 from pathlib import Path
 from random import Random
@@ -111,9 +111,46 @@ def celestial_sprite(appearance, palette):
     return image
 
 
+def sleigh_sprite():
+    image = Image.new("RGBA", (108, 19))
+    draw = ImageDraw.Draw(image)
+    ink = "#080f1c"
+
+    # Reins connect the lead and trailing reindeer to Santa's hand.
+    draw.line(((6, 8), (28, 8), (50, 9), (67, 11), (80, 8)), fill=ink)
+    for x, y in ((0, 0), (22, 1), (44, 2)):
+        def polygon(points):
+            draw.polygon([(x + u, y + v) for u, v in points], fill=ink)
+
+        polygon(((0, 6), (4, 5), (7, 5), (9, 8), (16, 8), (19, 9), (21, 8),
+                 (20, 11), (17, 12), (9, 12), (6, 10), (6, 8), (1, 8)))
+        # Antlers, tucked forelegs, and extended hind legs.
+        draw.line(((x + 5, y + 6), (x + 6, y + 3), (x + 4, y)), fill=ink)
+        draw.line(((x + 6, y + 3), (x + 8, y + 2), (x + 8, y)), fill=ink)
+        polygon(((7, 10), (9, 11), (7, 13), (3, 14), (3, 13)))
+        polygon(((10, 11), (12, 12), (10, 14), (7, 15), (7, 14)))
+        polygon(((15, 11), (17, 11), (19, 13), (22, 14), (22, 15), (18, 14)))
+        polygon(((17, 10), (19, 10), (20, 12), (23, 12), (23, 13), (19, 13)))
+
+    # Santa's pointed hat, beard, and outstretched arm.
+    draw.polygon(((81, 5), (82, 2), (85, 0), (89, 0), (91, 3), (87, 2),
+                  (88, 5), (87, 7), (89, 9), (91, 13), (82, 13), (83, 9),
+                  (78, 10), (77, 8), (81, 7), (83, 7)), fill=ink)
+    # Sack, upswept sleigh body, and runner separated by short struts.
+    draw.ellipse((91, 5, 102, 14), fill=ink)
+    draw.polygon(((70, 9), (73, 9), (75, 12), (91, 12), (95, 10), (99, 10),
+                  (103, 8), (107, 8), (105, 12), (102, 15), (77, 15), (72, 13)), fill=ink)
+    draw.line(((68, 13), (68, 15), (71, 17), (101, 17), (104, 16)), fill=ink)
+    draw.line(((71, 18), (101, 18)), fill=ink)
+    draw.line(((79, 14), (79, 17)), fill=ink)
+    draw.line(((99, 14), (101, 17)), fill=ink)
+    return image
+
+
 if __name__ == "__main__":
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for name, colors in PALETTES.items():
         scene(name, colors).save(OUTPUT / f"winter-{name}.png", optimize=True)
         sprite_name = "moon" if name == "dark" else "sun"
         celestial_sprite(name, colors).save(OUTPUT / f"{sprite_name}.png", optimize=True)
+    sleigh_sprite().save(OUTPUT / "sleigh.png", optimize=True)

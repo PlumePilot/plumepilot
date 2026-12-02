@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 // A small canvas/DOM smoke test catches runtime mistakes without relying on a
 // browser installation. Manual playtesting still decides whether flight feels good.
-function runGame(seasonal = false) {
+function runGame(seasonal = false, reducedMotion = false) {
 const elements = new Map();
 const element = (id) => {
   if (!elements.has(id)) elements.set(id, {
@@ -18,6 +18,7 @@ const element = (id) => {
 let draws = 0, nextFrame = null;
 let frameTime = 0;
 const celestialSamples = new Map();
+const sleighSamples = new Map();
 const renderedBackgrounds = new Set();
 const hitboxOutlines = [];
 const pencilPositions = [];
@@ -25,6 +26,11 @@ const canvasContext = new Proxy({}, {
   get(_target, property) {
     if (property === "strokeRect") return (...args) => hitboxOutlines.push(args);
     if (property === "drawImage") return (...args) => {
+      if (args[0].url?.endsWith("/sleigh.png")) {
+        assert.equal(sleighSamples.has(frameTime), false, "Only one sleigh may be drawn per frame");
+        sleighSamples.set(frameTime, args.slice(1));
+        return;
+      }
       if (args[0].url?.match(/christmas\/(sun|moon)\.png$/)) {
         const [image, left, top, width, height] = args;
         celestialSamples.set(frameTime, [image.url, left + width / 2, top + height / 2]);
@@ -50,11 +56,14 @@ const sandbox = {
   URLSearchParams,
   Image: class {
     complete = true;
-    get naturalWidth() { return this.url?.endsWith("/moon.png") ? 35 : this.url?.endsWith("/sun.png") ? 41 : 64; }
-    get naturalHeight() { return this.naturalWidth; }
+    get naturalWidth() {
+      if (this.url?.endsWith("/sleigh.png")) return 108;
+      return this.url?.endsWith("/moon.png") ? 35 : this.url?.endsWith("/sun.png") ? 41 : 64;
+    }
+    get naturalHeight() { return this.url?.endsWith("/sleigh.png") ? 19 : this.naturalWidth; }
     set src(value) { this.url = value; }
   },
-  matchMedia: () => ({ matches: false, addEventListener() {} }),
+  matchMedia: query => ({ matches: reducedMotion && query.includes("reduced-motion"), addEventListener() {} }),
   localStorage: { getItem: () => null, setItem() {} },
   document: { documentElement: { dataset: {} }, getElementById: element,
     createElement: () => ({ textContent: "", children: [], listeners: {},
@@ -82,7 +91,7 @@ for (let now = 0; now < 91_000; now += 50) {
     storageChanged({ extensionTheme: { newValue: "christmas" }, themePreference: { newValue: "dark" } }, "local");
     assert.equal(sandbox.document.documentElement.dataset.theme, "dark");
   }
-  if (seasonal && now === 4000) {
+  if (seasonal && now === 44_000) {
     storageChanged({ themePreference: { newValue: "light" } }, "local");
     assert.equal(sandbox.document.documentElement.dataset.theme, "light");
   }
@@ -105,8 +114,19 @@ assert.ok(draws > 100, "Sprite render branch was not exercised");
 assert.ok(hitboxOutlines.length > 100);
 assert.equal(hitboxOutlines[0][2], 38);
 assert.equal(hitboxOutlines[0][3], 44);
+if (seasonal && !reducedMotion) {
+  assert.equal(sleighSamples.has(32_000), false);
+  assert.ok(sleighSamples.get(33_000)[0] > 744);
+  assert.ok(sleighSamples.get(37_500)[0] < sleighSamples.get(33_000)[0]);
+  assert.ok(sleighSamples.get(42_500)[0] < 0);
+  assert.equal(sleighSamples.has(43_100), false);
+} else {
+  assert.equal(sleighSamples.size, 0);
+}
 return { outlines: hitboxOutlines, pencils: pencilPositions, draws,
   summary: element("card").children[1].innerHTML };
 }
-assert.deepEqual(runGame(true), runGame(), "Cosmetic configuration preserves the deterministic gameplay outcome and collision geometry");
+const original = runGame();
+assert.deepEqual(runGame(true), original, "Environmental effects preserve gameplay results and collision geometry");
+assert.deepEqual(runGame(true, true), original, "Reduced motion also preserves gameplay results and collision geometry");
 console.log("Pausa? runtime smoke: original and Christmas cosmetics reach identical gameplay outcomes.");
