@@ -77,7 +77,7 @@ PlumePilot non esegue codice JavaScript ospitato in remoto.
 
 ## Sviluppo e build
 
-È richiesto Node.js. Non è necessario installare dipendenze aggiuntive: il builder usa la copia locale di JSZip già inclusa nell'estensione.
+Usa Node.js 24.x e Git. Il builder usa la copia locale di JSZip già inclusa nell'estensione. La [guida all'ambiente di sviluppo](docs/development-environment.md) descrive Codex Cloud, i test locali e il collaudo per browser.
 
 ```bash
 node scripts/build-release.mjs

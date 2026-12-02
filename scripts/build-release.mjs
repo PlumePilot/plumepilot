@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -159,21 +161,44 @@ const excludedFiles = new Set([
   "vendor/fontkit-README.md",
   "icons/icon-512.png",
 ]);
-const excludedDirectories = new Set([".git", "docs", "release", "scripts", "test", "tests"]);
+const runtimeExcludedDirectories = new Set(["scripts", "test", "tests"]);
+const sourceExcludedDirectories = new Set(["docs", "release", "node_modules"]);
+const sourceExcludedFiles = new Set([
+  "AGENTS.md",
+  "INSIDE_PLUMEPILOT.md",
+  "scripts/build-inside-plumepilot.mjs",
+  "scripts/check-development.mjs",
+  "scripts/codex-setup.sh",
+]);
+const sourceMetadata = new Set([".gitattributes", ".gitignore"]);
 
-async function collectFiles(directory = root, relativeDirectory = "") {
+// Reviewers can rebuild from the exported source archive without Git.
+const trackedFiles = existsSync(path.join(root, ".git"))
+  ? new Set(execFileSync("git", ["ls-files", "--cached", "-z"], { cwd: root, encoding: "utf8" }).split("\0"))
+  : null;
+const trackedDirectories = new Set();
+for (const file of trackedFiles ?? []) {
+  for (let directory = path.posix.dirname(file); directory !== "."; directory = path.posix.dirname(directory)) {
+    trackedDirectories.add(directory);
+  }
+}
+
+async function collectSourceSubmissionFiles(directory = root, relativeDirectory = "") {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith(".") || (entry.isDirectory() && excludedDirectories.has(entry.name))) continue;
     const relativePath = path.posix.join(relativeDirectory, entry.name);
     const absolutePath = path.join(directory, entry.name);
+    if (entry.name.startsWith(".") && !sourceMetadata.has(relativePath)) continue;
     if (entry.isDirectory()) {
-      if (absolutePath === outputDirectory) continue;
-      files.push(...await collectFiles(absolutePath, relativePath));
+      if (absolutePath === outputDirectory || sourceExcludedDirectories.has(entry.name)) continue;
+      if (trackedFiles && !trackedDirectories.has(relativePath)) continue;
+      files.push(...await collectSourceSubmissionFiles(absolutePath, relativePath));
+    } else if (entry.isFile() && (!trackedFiles || trackedFiles.has(relativePath))) {
+      if (sourceExcludedFiles.has(relativePath) || entry.name === "SHA256SUMS.txt" || /\.(?:log|zip)$/i.test(entry.name)) continue;
+      files.push(relativePath);
     }
-    else if (!excludedFiles.has(relativePath)) files.push(relativePath);
   }
-  return files.sort();
+  return files;
 }
 
 function manifestFor(baseManifest, browser) {
@@ -207,27 +232,6 @@ function manifestFor(baseManifest, browser) {
   return manifest;
 }
 
-async function collectSourceSubmissionFiles(directory = root, relativeDirectory = "") {
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name === ".git") continue;
-    const relativePath = path.posix.join(relativeDirectory, entry.name);
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (
-        entry.name === ".github" ||
-        entry.name === "docs" ||
-        entry.name === "release" ||
-        absolutePath === outputDirectory
-      ) continue;
-      files.push(...await collectSourceSubmissionFiles(absolutePath, relativePath));
-    } else if (!["INSIDE_PLUMEPILOT.md", "scripts/build-inside-plumepilot.mjs"].includes(relativePath)) {
-      files.push(relativePath);
-    }
-  }
-  return files.sort();
-}
-
 function validateManifest(manifest, browser) {
   if (manifest.manifest_version !== 3) throw new Error(`${browser}: Manifest V3 richiesto.`);
   if (!/^\d+(?:\.\d+){0,3}$/.test(manifest.version)) throw new Error(`${browser}: versione non valida.`);
@@ -257,9 +261,16 @@ function validateManifest(manifest, browser) {
   }
 }
 
-const baseManifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
-const sourceFiles = await collectFiles();
-const sourceSubmissionFiles = await collectSourceSubmissionFiles();
+const sourceSubmissionFiles = (await collectSourceSubmissionFiles()).sort();
+const readRequiredInput = (file) => {
+  if (!sourceSubmissionFiles.includes(file)) throw new Error(`File sorgente richiesto non incluso: ${file}.`);
+  return readFile(path.join(root, file));
+};
+const baseManifest = JSON.parse(await readRequiredInput("manifest.json"));
+const sourceFiles = sourceSubmissionFiles.filter((file) =>
+  !excludedFiles.has(file) && !sourceMetadata.has(file) &&
+  !file.split("/").slice(0, -1).some((directory) => runtimeExcludedDirectories.has(directory)),
+);
 await mkdir(outputDirectory, { recursive: true });
 const existingReleaseArtifacts = (await readdir(outputDirectory))
   .filter((name) => name.endsWith(".zip") || name === "SHA256SUMS.txt");
@@ -291,10 +302,10 @@ for (const browser of browsers) {
   }
   if (browser === "edge") {
     for (const locale of edgeLocales) {
-      const localePath = path.join("scripts", "edge-locales", locale, "messages.json");
+      const localePath = `scripts/edge-locales/${locale}/messages.json`;
       zip.file(
         `_locales/${locale}/messages.json`,
-        await readFile(path.join(root, localePath)),
+        await readRequiredInput(localePath),
         { binary: true, date: fixedZipDate, createFolders: false },
       );
     }
