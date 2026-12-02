@@ -43,6 +43,24 @@ const expectedReadableVendorChecksums = new Map([
   ["vendor/fontkit.umd.js", "d60739f02b41b636ee0cc2fb79ba589958144f9240e585dbc19e6a3b08d82825"],
   ["vendor/jszip.js", "e2e1be5c22d3f15b0b89e676d3eede94644529996d9898a6b1587c9908a78506"],
 ]);
+const licenseFiles = [
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+  "assets/fonts/OFL.txt",
+  "assets/fonts/STIX-OFL.txt",
+  "vendor/fontkit-LICENSE.txt",
+  "vendor/jszip-LICENSE.md",
+  "vendor/pdf-lib-LICENSE.md",
+  "vendor/pdfjs-LICENSE.txt",
+  "vendor/standard_fonts/LICENSE_FOXIT",
+  "vendor/standard_fonts/LICENSE_LIBERATION",
+];
+
+function assertLicenseFiles(zip, label) {
+  for (const filename of licenseFiles) {
+    if (!zip.file(filename)) throw new Error(`${label}: licenza o avviso mancante: ${filename}.`);
+  }
+}
 
 function assertNoMinifiedJavaScript(names, label) {
   const minified = names.filter((name) => /(?:^|\/)\S+\.min\.(?:js|mjs)$/i.test(name));
@@ -108,9 +126,21 @@ function referencedManifestFiles(manifest) {
     for (const value of script.css || []) references.add(value);
   }
   for (const resourceGroup of manifest.web_accessible_resources || []) {
-    for (const value of resourceGroup.resources || []) if (!value.includes("*")) references.add(value);
+    for (const value of resourceGroup.resources || []) references.add(value);
   }
   return references;
+}
+
+function assertHtmlReferences(zip, name, source, browser) {
+  const page = new URL(name, "https://extension.invalid/");
+  const scripts = source.matchAll(/<script\b[^>]*\ssrc\s*=\s*["']([^"']+)["']/gi);
+  const links = source.matchAll(/<link\b[^>]*\shref\s*=\s*["']([^"']+)["']/gi);
+  for (const [, reference] of [...scripts, ...links]) {
+    const url = new URL(reference, page);
+    if (url.origin !== page.origin || !zip.file(decodeURIComponent(url.pathname.slice(1)))) {
+      throw new Error(`${browser}: risorsa HTML mancante o esterna in ${name}: ${reference}.`);
+    }
+  }
 }
 
 function validateBrowserManifest(manifest, browser) {
@@ -153,10 +183,11 @@ for (const browser of expectedBrowsers) {
   const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
   assertNoMinifiedJavaScript(names, browser);
   if (!zip.file("manifest.json")) throw new Error(`${browser}: manifest.json non è alla radice.`);
-  if (names.some((name) => name.startsWith("plumepilot-v") || name.startsWith("studywing-v") || name.startsWith("docs/") || name.startsWith("scripts/") || name.startsWith("release/"))) {
+  if (names.some((name) => /(?:^|\/)(?:docs|scripts|release|test|tests|node_modules)\//.test(name) ||
+    /^(?:plumepilot|studywing)-v/.test(name))) {
     throw new Error(`${browser}: struttura o file di sviluppo inattesi.`);
   }
-  for (const forbidden of ["exam-alert-test.js", "README.md", "CHANGELOG.md", "INSIDE_PLUMEPILOT.md", "PRIVACY.md", "icons/icon-512.png", "vendor/fontkit-README.md"]) {
+  for (const forbidden of ["AGENTS.md", "exam-alert-test.js", "README.md", "CHANGELOG.md", "INSIDE_PLUMEPILOT.md", "PRIVACY.md", "icons/icon-512.png", "vendor/fontkit-README.md"]) {
     if (zip.file(forbidden)) throw new Error(`${browser}: file ridondante incluso: ${forbidden}.`);
   }
   const manifest = JSON.parse(await zip.file("manifest.json").async("string"));
@@ -190,16 +221,18 @@ for (const browser of expectedBrowsers) {
     throw new Error(`${browser}: localizzazioni Edge incluse per errore.`);
   }
   for (const reference of referencedManifestFiles(manifest)) {
-    if (!zip.file(reference)) throw new Error(`${browser}: file manifest mancante: ${reference}.`);
+    const found = reference.includes("*")
+      ? names.some((name) => path.posix.matchesGlob(name, reference))
+      : zip.file(reference);
+    if (!found) throw new Error(`${browser}: file manifest mancante: ${reference}.`);
   }
   for (const name of names.filter((entry) => /\.(?:js|mjs|html)$/i.test(entry) && !entry.startsWith("vendor/"))) {
     const source = await zip.file(name).async("string");
     if (/\beval\s*\(|\bnew\s+Function\s*\(/.test(source)) throw new Error(`${browser}: codice dinamico in ${name}.`);
     if (/<script[^>]+src=["']https?:\/\//i.test(source)) throw new Error(`${browser}: script remoto in ${name}.`);
+    if (name.endsWith(".html")) assertHtmlReferences(zip, name, source, browser);
   }
-  if (!zip.file("LICENSE") || !zip.file("THIRD_PARTY_NOTICES.md")) {
-    throw new Error(`${browser}: documentazione licenze mancante.`);
-  }
+  assertLicenseFiles(zip, browser);
   await assertChecksums(
     zip,
     browser === "firefox"
@@ -262,10 +295,11 @@ const sourceReadme = await sourceZip.file("AMO_SOURCE_README.md").async("string"
 if (!sourceReadme.includes(`PlumePilot ${expectedVersion}`) || !sourceReadme.includes(`plumepilot-v${expectedVersion}-firefox.zip`)) {
   throw new Error("Sorgente AMO: versione o nome del pacchetto non allineati al manifest.");
 }
-if (Object.keys(sourceZip.files).some((name) => name === ".git" || name.startsWith(".git/") || name.startsWith("release/"))) {
-  throw new Error("Sorgente AMO: contiene file Git o artefatti di release.");
+if (Object.keys(sourceZip.files).some((name) => name === ".git" || /(?:^|\/)(?:\.git|release|node_modules)\//.test(name))) {
+  throw new Error("Sorgente AMO: contiene metadati Git, artefatti di release o dipendenze installate.");
 }
 await assertChecksums(sourceZip, expectedReadableVendorChecksums, "Sorgente AMO");
+assertLicenseFiles(sourceZip, "Sorgente AMO");
 console.log(`${sourceFilename}: OK`);
 
 const expectedArchives = new Set([
