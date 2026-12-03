@@ -4,11 +4,11 @@
   const definition = {
     "version": "2.37.0",
     "title": "PlumePilot 2.37.0 — Christmas Edition",
-    "summary": "È arrivato il Natale! Scopri il nuovo tema gratuito, Pausa? in versione invernale e il suono Campanelli.",
+    "summary": "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.",
     "items": [
       {
-        "title": "Un nuovo tema natalizio, per tutti",
-        "text": "In Preferenze → Interfaccia → Stile visivo scegli Natale, disponibile gratuitamente tutto l’anno e senza requisiti EXP. Segue l’aspetto Sistema, Chiaro o Scuro e si sincronizza tra menu principale e fluttuante."
+        "title": "Un nuovo tema natalizio",
+        "text": "In Preferenze → Interfaccia → Stile visivo scegli Natale, disponibile tutto l’anno. Segue l’aspetto Sistema, Chiaro o Scuro e si sincronizza tra menu principale e fluttuante."
       },
       {
         "title": "Plume in veste natalizia",
