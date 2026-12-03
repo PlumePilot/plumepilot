@@ -543,7 +543,7 @@ async function checkChristmasThemes() {
     }
     for (const choice of [popupChoice, floatingChoice]) {
       assert.equal(await choice.isChecked(), true);
-      assert.match(await choice.locator('..').innerText(), lang === 'en' ? /Christmas\s+Free · No EXP required/ : /Natale\s+Gratuito · Nessun requisito EXP/);
+      assert.match(await choice.locator('..').innerText(), lang === 'en' ? /Christmas\s+A touch of Christmas/ : /Natale\s+Un tocco di Natale/);
     }
     assert.deepEqual(await source.evaluate(() => window.__swStore.studywingAchievements), state);
     assert.deepEqual(await source.evaluate(() => window.__swStore.gamingCosmetics), cosmetics);
