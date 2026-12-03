@@ -30,12 +30,30 @@ const release = api.RELEASE;
 assert.equal(manifest.version, release.version);
 
 const language = context.PlumePilotLanguage;
-assert.match(release.title, /inglese/);
-assert.equal(release.items.length, 7);
-assert.match(release.items.at(-1).title, /2\.35\.5/);
-assert.ok(release.items.some(({ text }) => /PDF ed EPUB/.test(text)));
-assert.ok(release.items.some(({ text }) => /offline/.test(text)));
-assert.ok(release.items.some(({ title }) => /Pausa\?/.test(title)));
+// Validate the current release contract without tying every future release to
+// the previous release's specific content.
+assert.ok(typeof release.title === "string" && release.title.trim());
+assert.ok(typeof release.summary === "string" && release.summary.trim());
+assert.ok(Array.isArray(release.items) && release.items.length > 0);
+for (const { title, text } of release.items) {
+  assert.ok(typeof title === "string" && title.trim());
+  assert.ok(typeof text === "string" && text.trim());
+}
+assert.equal(new Set(release.items.map(({ title }) => title)).size, release.items.length);
+if (manifest.version === "2.37.0") {
+  assert.match(release.title, /Christmas Edition/);
+  assert.equal(release.summary, "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.");
+  assert.equal(release.items.length, 5);
+  for (const title of [
+    "Un nuovo tema natalizio",
+    "Plume in veste natalizia",
+    "Una Pausa? tra la neve",
+    "Un nuovo suono: Campanelli",
+    "Animazioni Gaming più fluide",
+  ]) {
+    assert.ok(release.items.some(item => item.title === title), `Missing release card: ${title}`);
+  }
+}
 
 const popup = read("popup.js");
 const renderSource = popup.slice(
@@ -93,7 +111,7 @@ for (const { title, text } of release.items) {
 
 onInstalled({ reason: "install" });
 assert.deepEqual(writes, []);
-onInstalled({ reason: "update", previousVersion: "2.35.5" });
+onInstalled({ reason: "update", previousVersion: "2.36.0" });
 assert.deepEqual(writes, [{ [api.PENDING_KEY]: release.version }]);
 
 const html = read("popup.html");

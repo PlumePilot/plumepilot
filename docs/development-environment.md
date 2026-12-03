@@ -51,6 +51,14 @@ node --test tests/*.mjs
 | Estensione installata | Carica ciascuno ZIP estratto in un profilo temporaneo per verificare manifest, background, popup e permessi effettivi. Le fixture usano un browser e API simulate e non coprono questo passaggio. |
 | Collaudo LMS | Il maintainer verifica i flussi di piattaforma e l'aggiornamento da una versione precedente, con un profilo di prova sotto il proprio controllo. |
 
+### GitHub Actions — Release validation
+
+Il workflow [Release validation](../.github/workflows/release-validation.yml) viene eseguito sulle pull request verso `main` e `integration/**`, sui push verso questi branch e, dopo l'integrazione in `main`, su richiesta manuale dalla scheda Actions. Usa Ubuntu 24.04 e Node.js 24.19.0, senza installare dipendenze npm o richiedere credenziali LMS.
+
+La CI verifica l'ambiente, la corrispondenza di `page-language.js` ai sorgenti, la sintassi JavaScript/JSON e i test Node; poi genera e valida i quattro ZIP e controlla i checksum SHA-256. Solo se tutti i controlli riescono, conserva gli archivi e `SHA256SUMS.txt` come artifact temporaneo per sette giorni. Il nome dell'artifact contiene lo SHA del commit effettivamente verificato. Le esecuzioni obsolete sullo stesso ref vengono annullate automaticamente.
+
+Il token ha il solo permesso di lettura dei contenuti, le azioni sono fissate a commit specifici e il checkout non conserva le credenziali. Il workflow non crea tag, release o pubblicazioni negli store. I pacchetti definitivi vanno prodotti dal commit approvato su `main` e controllati dal maintainer; le fixture browser facoltative e il collaudo con l'estensione installata restano distinti dalla CI.
+
 ### Fixture Chromium facoltative
 
 Su Codex Cloud, se il runtime espone Playwright via `CODEX_PRIMARY_RUNTIME_NODE_MODULES` e fornisce Chromium, puoi usare direttamente quei percorsi. In locale puoi preparare Playwright `1.62.1` in un prefisso esterno al checkout. Conserva il lockfile generato in quel prefisso e usa `npm ci` nello stesso prefisso se devi ripristinarlo.
