@@ -296,7 +296,7 @@ globalThis.PlumePilotLanguage.addMessages({
   "Livello 1": "Level 1",
   "Livello 1 · 0 EXP": "Level 1 · 0 EXP",
   "Natale": "Christmas",
-  "Un tocco di Natale": "A touch of Christmas",
+  "Un tocco natalizio": "A touch of Christmas",
   "Ogni stile segue il tema Sistema, Chiaro o Scuro. Ritrovi le tue ricompense quando torni a Gaming.": "Each style follows System, Light, or Dark. Your rewards are there when you return to Gaming.",
   "Lo stop al 70% ha la precedenza sul limite capitoli e termina l’attività corrente.": "The 70% stopping point takes precedence over the chapter limit and finishes the current activity.",
   "Lo stop al 70% termina l’attività corrente prima di fermarsi.": "Autoplay finishes the current activity before stopping at 70%.",
