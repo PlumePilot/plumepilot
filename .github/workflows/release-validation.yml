@@ -26,8 +26,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      RELEASE_DIR: ${{ runner.temp }}/plumepilot-release
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -52,6 +50,9 @@ jobs:
 
       - name: Run automated tests
         run: node --test tests/*.mjs
+
+      - name: Prepare temporary release directory
+        run: printf 'RELEASE_DIR=%s/plumepilot-release\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Build browser and AMO source packages
         run: node scripts/build-release.mjs --output-dir="$RELEASE_DIR"
