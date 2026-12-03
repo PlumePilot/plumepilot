@@ -4057,7 +4057,7 @@
                   <label><input type="radio" name="studywing-visual-style" value="standard"> <span>Standard</span></label>
                   <label><input type="radio" name="studywing-visual-style" value="gaming"> <span>Gaming</span></label>
                   <label class="christmas-choice"><input type="radio" name="studywing-visual-style" value="christmas">
-                    <span class="christmas-choice-copy"><span>Natale</span><small>Gratuito · Nessun requisito EXP</small></span>
+                    <span class="christmas-choice-copy"><span>Natale</span><small>Un tocco di Natale</small></span>
                     <span class="christmas-swatches" aria-hidden="true"><i></i><i></i></span>
                   </label>
                 </div>
