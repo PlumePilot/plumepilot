@@ -2,37 +2,29 @@
   "use strict";
 
   const definition = {
-    "version": "2.36.0",
-    "title": "PlumePilot ora anche in inglese",
-    "summary": "PlumePilot in italiano e inglese, con miglioramenti per quiz e avvisi sonori.",
+    "version": "2.37.0",
+    "title": "PlumePilot 2.37.0 — Christmas Edition",
+    "summary": "È arrivato il Natale! Scopri il nuovo tema gratuito, Pausa? in versione invernale e il suono Campanelli.",
     "items": [
       {
-        "title": "PlumePilot in italiano e inglese",
-        "text": "Apri Preferenze → Interfaccia → Lingua dal menu principale o fluttuante. L’italiano è la lingua iniziale e la scelta si applica a entrambi i menu e ai nuovi avvisi di PlumePilot."
+        "title": "Un nuovo tema natalizio, per tutti",
+        "text": "In Preferenze → Interfaccia → Stile visivo scegli Natale, disponibile gratuitamente tutto l’anno e senza requisiti EXP. Segue l’aspetto Sistema, Chiaro o Scuro e si sincronizza tra menu principale e fluttuante."
       },
       {
-        "title": "Interfaccia delle esportazioni tradotta",
-        "text": "Le schermate di esportazione e i testi aggiunti da PlumePilot nei quiz HTML e PDF e nelle dispense PDF ed EPUB seguono la lingua selezionata. Domande, risposte e materiali mantengono la lingua del corso."
+        "title": "Plume in veste natalizia",
+        "text": "Plume indossa il cappello di Babbo Natale e un piccolo albero decora entrambi i menu. Le tue ricompense e preferenze Gaming restano intatte."
       },
       {
-        "title": "Quiz HTML nella lingua scelta, anche offline",
-        "text": "Il quiz HTML conserva la lingua scelta al momento dell’esportazione, anche quando lo riapri offline o scarichi una copia con gli appunti."
+        "title": "Una Pausa? tra la neve",
+        "text": "Vola in paesaggi invernali con neve leggera e sole o luna in movimento. In Natale scuro, la slitta di Babbo Natale attraversa il cielo accompagnata da un lieve scampanellio se l’audio è attivo. Gli effetti decorativi rispettano il movimento ridotto; le regole del gioco non cambiano."
       },
       {
-        "title": "Navigazione più comoda",
-        "text": "Il pulsante per mostrare o nascondere i capitoli resta accessibile mentre scorri i quiz HTML. Nei menu, etichette e selettori sono più coerenti e le tab inglesi si adattano alle tre dimensioni."
+        "title": "Un nuovo suono: Campanelli",
+        "text": "Scegli Campanelli tra i suoni delle notifiche nelle Preferenze, con anteprima e volume regolabile. È disponibile in tutti gli stili, non solo a Natale."
       },
       {
-        "title": "Pausa? segue la lingua di PlumePilot",
-        "text": "I comandi, le istruzioni e il riepilogo finale del minigioco usano la lingua scelta nelle Preferenze."
-      },
-      {
-        "title": "Avvisi sonori più affidabili",
-        "text": "Se il documento audio di Chrome non riesce ad avviare il suono, PlumePilot prova a riprodurlo in una scheda della piattaforma. Attiva Notifiche sonore nelle Preferenze e scegli un volume maggiore di zero."
-      },
-      {
-              "title": "Potresti esserti perso… dalla 2.35.5",
-              "text": "Nei nuovi quiz HTML puoi incollare appunti formattati o Markdown e nascondere i capitoli con l’icona della barra laterale. Su Chrome ed Edge desktop puoi salvare gli appunti nello stesso file aperto dal disco; Scarica HTML con appunti salva una copia anche su Firefox. In Corso → Autoplay, Schermo intero continuo mantiene il player a schermo intero al cambio di video sulle piattaforme supportate. Il menu fluttuante evita i riepiloghi duplicati e lascia accessibili le tab durante gli avvisi EXP."
+        "title": "Animazioni Gaming più fluide",
+        "text": "Le animazioni delle mascotte Gaming non ripartono più a ogni aggiornamento del progresso delle operazioni."
       }
     ]
   };
