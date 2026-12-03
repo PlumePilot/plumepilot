@@ -1,0 +1,72 @@
+name: Release validation
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'integration/**'
+  push:
+    branches:
+      - main
+      - 'integration/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Tests and browser packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_DIR: ${{ runner.temp }}/plumepilot-release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24.19.0'
+
+      - name: Check development environment
+        run: bash scripts/codex-setup.sh
+
+      - name: Check generated language source
+        run: |
+          node scripts/build-page-language.mjs
+          git diff --exit-code -- page-language.js
+
+      - name: Check JavaScript and JSON syntax
+        run: node scripts/check-development.mjs
+
+      - name: Run automated tests
+        run: node --test tests/*.mjs
+
+      - name: Build browser and AMO source packages
+        run: node scripts/build-release.mjs --output-dir="$RELEASE_DIR"
+
+      - name: Validate release archives
+        run: |
+          node scripts/validate-release.mjs "$RELEASE_DIR"
+          (cd "$RELEASE_DIR" && sha256sum --check SHA256SUMS.txt)
+
+      - name: Upload validated packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plumepilot-packages-${{ github.sha }}
+          path: |
+            ${{ env.RELEASE_DIR }}/*.zip
+            ${{ env.RELEASE_DIR }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
