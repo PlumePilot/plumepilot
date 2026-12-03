@@ -20,8 +20,9 @@
   const imageResources = new Map();
   const snowParticles = [];
   const bellVoices = new Set();
-  // Crossing fractions and peak gain per partial, quietest at the edges.
-  const bellCues = [[.2, .003], [.5, .006], [.8, .0035]];
+  // Crossing fractions and gain, quietest at the edges.
+  const bellCues = [[.2, .022], [.5, .042], [.8, .026]];
+  let bellBuffer = null, loadingBells = false;
   let visibleTheme, pendingTheme;
   // Fixed, uneven star positions; no random jump between animation frames.
   const stars = [];
@@ -85,6 +86,7 @@
     if (!reducedMotion.matches) {
       // Optional artwork loads after the visible scene has been applied.
       visibleTheme.sleighResource ||= retainImage(visibleTheme, visibleTheme.sleigh.source, null);
+      prepareSleighBells();
     } else if (visibleTheme.sleighResource) {
       visibleTheme.resources.delete(visibleTheme.sleighResource);
       visibleTheme.sleighResource = null;
@@ -111,7 +113,8 @@
   }
   function setSound(value, persist = false) {
     soundEnabled = !!value;
-    if (!soundEnabled) cancelBells();
+    if (soundEnabled) prepareSleighBells();
+    else cancelBells();
     soundButton.textContent = soundEnabled ? "🔊" : "🔇";
     soundButton.setAttribute("aria-label", soundEnabled ? t`Disattiva audio` : "Attiva audio");
     if (persist) {
@@ -144,7 +147,7 @@
   systemTheme.addEventListener("change", resolveTheme);
   reducedMotion.addEventListener("change", syncSleigh);
 
-  function tone(frequency, duration, type = "sine", delay = 0, volume = .065, bell = false) {
+  function tone(frequency, duration, type = "sine", delay = 0, volume = .065) {
     if (!soundEnabled) return;
     try {
       audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
@@ -157,12 +160,21 @@
       gain.gain.exponentialRampToValueAtTime(.001, start + duration);
       oscillator.connect(gain).connect(audioContext.destination);
       oscillator.start(start); oscillator.stop(start + duration + .01);
-      if (bell) {
-        bellVoices.add(oscillator);
-        oscillator.onended = () => bellVoices.delete(oscillator);
-      }
     } catch { /* A browser without Web Audio keeps the game playable. */ }
   }
+  async function prepareSleighBells() {
+    if (!soundEnabled || reducedMotion.matches || !visibleTheme?.sleigh || bellBuffer || loadingBells) return;
+    loadingBells = true;
+    try {
+      audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      const response = await fetch("../assets/audio/sleigh-bells.mp3");
+      if (!response.ok) return;
+      const buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+      if (state !== "closed") bellBuffer = buffer;
+    } catch { /* Missing audio or unavailable Web Audio leaves the game playable. */ }
+    finally { loadingBells = false; }
+  }
+
   function cancelBells() {
     for (const voice of bellVoices) {
       voice.disconnect();
@@ -172,16 +184,20 @@
   }
 
   function playSleighBells(progress, previousProgress) {
-    if (!soundEnabled || state !== "playing") return;
+    if (!soundEnabled || state !== "playing" || !bellBuffer || audioContext.state !== "running") return;
     for (const [cue, volume] of bellCues) {
       if (!(previousProgress < cue && progress >= cue)) continue;
-      // Staggered inharmonic partials give each strike a short metallic ring.
-      for (let strike = 0; strike < 3; strike += 1) {
-        const frequency = 1570 + strike * 117;
-        const delay = strike * .083;
-        tone(frequency, .085, "sine", delay, volume, true);
-        tone(frequency * 1.57, .05, "sine", delay, volume * .48, true);
-      }
+      const voice = audioContext.createBufferSource();
+      const gain = audioContext.createGain();
+      voice.buffer = bellBuffer;
+      gain.gain.value = volume;
+      voice.connect(gain).connect(audioContext.destination);
+      voice.onended = () => {
+        bellVoices.delete(voice);
+        gain.disconnect();
+      };
+      voice.start();
+      bellVoices.add(voice);
     }
   }
 
@@ -228,6 +244,7 @@
   function close() {
     state = "closed";
     cancelBells();
+    bellBuffer = null;
     visibleTheme = pendingTheme = null;
     releaseUnusedImages();
     audioContext?.close();

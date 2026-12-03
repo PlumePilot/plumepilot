@@ -59,6 +59,6 @@ Entrambe le varianti Natale mostrano neve leggera. Solo Natale scuro mostra la s
 
 Both Christmas variants show light snowfall. In Christmas Dark, the sleigh crosses once above the moon between 32 and 43 seconds of gameplay. Both effects draw behind gameplay objects, freeze with pause and are hidden when the page is hidden or reduced motion is enabled. Reduced motion retains the sun and moon as progress indicators. [Screenshots and measurements](features/christmas-animations-preview/README.md)
 
-Con l’audio attivo, la slitta emette tre brevi gruppi di campanelli durante il passaggio. I campanelli usano il controllo audio di Pausa?.
+Con l’audio attivo, la slitta riproduce la registrazione dei campanelli al 20%, 50% e 80% del passaggio, con volume più alto al centro.
 
-With sound enabled, the sleigh plays three brief bell clusters during its crossing. The bells use the existing Pausa? sound control.
+With sound enabled, the sleigh plays the bell recording at 20%, 50% and 80% of its crossing, with the highest volume at the center.

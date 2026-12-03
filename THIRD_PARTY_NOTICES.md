@@ -82,6 +82,14 @@ I font nella cartella `vendor/standard_fonts/` provengono dalla distribuzione `p
 - Testo originale della licenza e copyright: `assets/fonts/STIX-OFL.txt`, incluso anche nell'EPUB quando il font è incorporato.
 - Script leggibile di preparazione: `scripts/build-epub-math-font.py`; richiede FontTools solo come strumento offline e verifica il checksum del sorgente. La copertura effettiva del font è registrata in `epub-math-coverage.mjs` e verificata da `scripts/validate-epub-math-font.py`.
 
+## Sleigh bells hit — Selector
+
+- Uso volontariamente attribuito per le notifiche sonore e il minigioco Pausa?.
+- File distribuito `assets/audio/sleigh-bells.mp3`.
+- Titolo originale “Sleigh bells hit”, autore Selector. [Freesound](https://freesound.org/people/Selector/sounds/369506/)
+- Versione adattata dal maintainer di PlumePilot per le notifiche e il minigioco, convertita in MP3 mono e ottimizzata per la distribuzione.
+- Licenza dell’originale e della versione adattata CC0 1.0 Universal. [Licenza](https://creativecommons.org/publicdomain/zero/1.0/)
+
 ## Verifica per la revisione AMO
 
 Prima di ogni invio a Firefox Add-ons occorre verificare che le copie sorgente siano identiche alle release ufficiali indicate e riportare questi collegamenti nelle **Notes for Reviewers**. Le copie sorgente della candidata PlumePilot 2.34.0 devono essere verificate con `npm pack` e `cmp` contro i percorsi elencati prima dell’upload definitivo; il pacchetto Firefox risultante deve inoltre superare lo scan review-safe di `scripts/validate-release.mjs`.

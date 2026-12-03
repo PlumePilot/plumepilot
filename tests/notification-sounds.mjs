@@ -9,10 +9,12 @@ const api = context.PlumePilotSounds;
 
 assert.equal(api.normalizeSettings({}).soundNotificationsEnabled, false);
 assert.equal(api.normalizeSound("missing"), "chirp");
+assert.equal(api.normalizeSound("sleigh-bells"), "sleigh-bells");
+assert.equal(api.SOUNDS["sleigh-bells"].label, "Campanelli");
 assert.equal(api.normalizeVolume(-1), 0);
 assert.equal(api.normalizeVolume(101), 100);
 assert.equal(api.normalizeVolume("bad"), 70);
-assert.deepEqual(Object.keys(api.SOUNDS), ["chirp", "trumpets", "guitar", "violin"]);
+assert.deepEqual(Object.keys(api.SOUNDS), ["chirp", "trumpets", "guitar", "violin", "sleigh-bells"]);
 for (const definition of Object.values(api.SOUNDS)) {
   assert.match(definition.path, /^assets\/audio\/[a-z-]+\.mp3$/);
   assert.ok(readFileSync(new URL(`../${definition.path}`, import.meta.url)).length > 1000);

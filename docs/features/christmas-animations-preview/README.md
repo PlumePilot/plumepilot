@@ -54,6 +54,6 @@ Nel nuovo campione la media CPU con audio disattivato è 0,042 ms in Chiaro e 0,
 
 In the new sample, mean CPU callback time with audio muted was 0.042 ms in Light and 0.052 ms in Dark, with p95 at 0.1 and 0.2 ms. Dark cadence median and p95 were 16.7 and 16.8 ms. The fixture estimated three missed callbacks across 240 intervals. Separate tests verified voice scheduling and cancellation with simulated Web Audio. [New sample measurements](performance-polish.json)
 
-L’albero pesa 517 byte compressi e circa 4 KiB decodificati per copia. Gli asset natalizi totalizzano 12.389 byte. I campanelli usano il contesto audio esistente e occupano al massimo sei voci per gruppo. [Intestazioni aggiornate](../christmas-theme-preview/README.md)
+L’albero pesa 517 byte compressi e circa 4 KiB decodificati per copia. Gli asset natalizi totalizzano 12.389 byte. La registrazione dei campanelli pesa 13.836 byte e usa il contesto audio esistente con un solo buffer decodificato. [Intestazioni aggiornate](../christmas-theme-preview/README.md)
 
-The tree adds 517 compressed bytes and an estimated 4 KiB decoded per copy. Christmas artwork totals 12,389 bytes. The bells use the existing audio context and schedule at most six voices per cluster. [Updated headers](../christmas-theme-preview/README.md)
+The tree adds 517 compressed bytes and an estimated 4 KiB decoded per copy. Christmas artwork totals 12,389 bytes. The 13,836-byte bell recording uses the existing audio context and a single decoded buffer. [Updated headers](../christmas-theme-preview/README.md)

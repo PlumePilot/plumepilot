@@ -13,7 +13,7 @@ const baseline = option("baseline-root");
 if (!baseline) throw new Error("Pass --baseline-root=/path/to/XMAS-02/checkout");
 const output = option("output-dir") || "/tmp/plumepilot-pausa-christmas";
 const origin = "https://plumepilot-pausa-fixture.test";
-const types = { ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".png": "image/png", ".webp": "image/webp" };
+const types = { ".css": "text/css", ".html": "text/html", ".js": "text/javascript", ".png": "image/png", ".webp": "image/webp", ".mp3": "audio/mpeg" };
 await mkdir(output, { recursive: true });
 
 const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--js-flags=--expose-gc"] });
@@ -47,29 +47,29 @@ async function game(source, settings, { missing, reducedMotion = "reduce" } = {}
     };
     if (settings.pausaSoundEnabled) {
       window.bellAudio = [];
-      window.AudioContext = class {
-        currentTime = 0;
-        createOscillator() {
-          return {
-            connect(node) { this.gain = node.gain; return node; },
-            disconnect() { if (this.bell) this.bell.cancelled = true; },
-            start(time) {
-              if (this.gain.peak < .01) {
-                this.bell = { time, peak: this.gain.peak, frequency: this.frequency.value, cancelled: false };
-                window.bellAudio.push(this.bell);
-              }
-            },
-            stop() {},
-            frequency: {},
+      window.bellDecodes = 0;
+      const NativeAudioContext = window.AudioContext;
+      window.AudioContext = class extends NativeAudioContext {
+        async decodeAudioData(bytes) {
+          const buffer = await super.decodeAudioData(bytes);
+          window.bellDecodes++;
+          return buffer;
+        }
+        createBufferSource() {
+          const voice = super.createBufferSource();
+          const connect = voice.connect.bind(voice);
+          const start = voice.start.bind(voice);
+          const stop = voice.stop.bind(voice);
+          let gain, cue;
+          voice.connect = node => { gain = node.gain; return connect(node); };
+          voice.start = () => {
+            start();
+            cue = { gain: gain.value, duration: voice.buffer.duration, cancelled: false };
+            window.bellAudio.push(cue);
           };
+          voice.stop = () => { stop(); cue.cancelled = true; };
+          return voice;
         }
-        createGain() {
-          return { connect() {}, gain: {
-            setValueAtTime() {}, exponentialRampToValueAtTime() {},
-            linearRampToValueAtTime(peak) { this.peak = peak; },
-          } };
-        }
-        close() {}
       };
     }
     window.chrome = { runtime: {}, storage: { local: {
@@ -507,29 +507,33 @@ async function checkBells() {
       await verifySky(page, christmas.dark);
       await page.waitForFunction(() => performance.getEntriesByType("resource").some(entry => entry.name.endsWith("/sleigh.png")));
       await page.locator("#card button").first().click();
+      await page.waitForFunction(() => window.bellDecodes === 1, undefined, { polling: 20 });
       await advance(2050);
       assert.equal((await read()).length, 0);
       await advance(4);
       const first = await read();
-      assert.equal(first.length, 6);
-      assert.ok(first[0].time < first[2].time && first[2].time < first[4].time);
+      assert.equal(first.length, 1);
+      assert.ok(first[0].duration > 1 && first[0].duration < 1.2);
       if (interrupt) {
         await interrupt(page);
         assert.ok((await read()).every(voice => voice.cancelled), name + " cancels pending voices");
         await advance(5);
-        assert.equal((await read()).length, 6, name + " does not replay the first cue");
+        assert.equal((await read()).length, 1, name + " does not replay the first cue");
       } else {
         await advance(450);
         const cues = await read();
-        assert.equal(cues.length, 18);
-        assert.ok(cues[6].peak > cues[0].peak && cues[6].peak > cues[12].peak);
+        assert.equal(cues.length, 3);
+        assert.ok(cues[1].gain > cues[0].gain && cues[1].gain > cues[2].gain);
+        assert.ok(cues.every(cue => cue.gain < .065), "Bells stay below normal gameplay gain");
         await advance(3100);
         const result = await page.locator("#card").innerText();
         assert.match(result, /16 \/ 90/);
         await page.locator("#card button").last().click();
         await advance(2060);
-        assert.equal((await read()).length, 24, "Replay has a new first cue");
+        assert.equal((await read()).length, 4, "Replay has a new first cue");
       }
+      assert.equal(await page.evaluate(() => window.bellDecodes), 1);
+      assert.equal(test.requests.filter(url => url === "/assets/audio/sleigh-bells.mp3").length, 1);
       assert.deepEqual(test.errors, []);
     } finally {
       await test.context.close();
