@@ -2,7 +2,7 @@
 
 ## Fonti di verità
 
-`theme-catalogue.js` espone `PlumePilotThemes`. Il catalogo di produzione offre Standard, Gaming e Natale, denominato Christmas in inglese. I tre stili usano gli stessi controlli per l’aspetto Sistema, Chiaro e Scuro. Natale è disponibile tutto l’anno e la sua scheda mostra entrambe le palette e l’indicazione che è gratuito.
+`theme-catalogue.js` espone `PlumePilotThemes`. Il catalogo di produzione offre Standard, Gaming e Natale, denominato Christmas in inglese. I tre stili usano gli stessi controlli per l’aspetto Sistema, Chiaro e Scuro. Natale è disponibile tutto l’anno e la sua scheda mostra entrambe le palette e il sottotitolo «Un tocco di Natale».
 
 La preferenza `themePreference` conserva i valori `system`, `light`, `dark`. `visualStyle` conserva l’ultimo stile Standard o Gaming. Il selettore salva solo `extensionTheme: "christmas"` quando si sceglie Natale. Scegliere Standard o Gaming scrive in modo atomico il relativo `visualStyle` e azzera `extensionTheme`. Installazioni precedenti e identificatori sconosciuti continuano a usare lo stile salvato.
 
@@ -75,7 +75,7 @@ Le schermate del minigioco e le misure di XMAS-02 sono nella [galleria Pausa?](c
 
 ## English reference
 
-`theme-catalogue.js` defines Standard, Gaming, and Christmas. The free `christmas` selection is available throughout the year and uses the existing System, Light, or Dark appearance preference. Selecting Christmas writes `extensionTheme` while retaining the last `visualStyle`. Returning to Standard or Gaming atomically clears `extensionTheme` and selects the corresponding `visualStyle`. Unknown IDs and older installations fall back to their saved style. Both menus and the course overlay synchronize through extension storage.
+`theme-catalogue.js` defines Standard, Gaming, and Christmas. The `christmas` selection is available throughout the year and uses the existing System, Light, or Dark appearance preference. Selecting Christmas writes `extensionTheme` while retaining the last `visualStyle`. Returning to Standard or Gaming atomically clears `extensionTheme` and selects the corresponding `visualStyle`. Unknown IDs and older installations fall back to their saved style. Both menus and the course overlay synchronize through extension storage.
 
 Free themes have no calendar or EXP requirement. Existing bar/launcher rewards keep their IDs, thresholds and persisted achievement state. Both menus use the shared reward availability rule. Theme selection never writes achievement state. The background uses the effective style for EXP eligibility and Christmas preserves the stored Gaming rewards. The shared `menu-ux.css` palette uses scoped selectors, static decorations, visible focus, and existing reduced-motion preferences. The popup, floating menu, and launcher use the maintainer’s original 32 × 32 transparent WebP logos at native size. The packaged copies preserve the supplied bytes and follow the project’s trademark terms. Export builders use their existing light and dark styling. [Trademark terms](../../TRADEMARKS.md)
 
