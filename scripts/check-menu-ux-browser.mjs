@@ -28,7 +28,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
   await context.route(base+'**',async route=>{
     const file=path.join(root,new URL(route.request().url()).pathname);
     const bytes=await readFile(file);
-    const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.webp':'image/webp','.ttf':'font/ttf'};
+    const types={'.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png','.webp':'image/webp','.mp3':'audio/mpeg','.ttf':'font/ttf'};
     await route.fulfill({body:bytes,contentType:types[path.extname(file)]||'application/octet-stream',headers:{'Access-Control-Allow-Origin':'*'}});
   });
   context.on('page',page=>page.on('pageerror',error=>errors.push(error.stack)));
@@ -50,6 +50,9 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     window.__commands=[];
     let nextOperationId = 0;
     const changeListeners=[],messageListeners=[];
+    window.__swReceive = message => new Promise(resolve => {
+      if (!messageListeners.some(listener => listener(message, {}, resolve) === true)) resolve(null);
+    });
     const status=()=>window.__swStore.autoplayChapterLimitStatuses?.[courseKey];
     const progress=()=>({courseCode:'COURSE',platformId:platform,available:true,percent:43});
     window.__swApply=changes=>{
@@ -81,6 +84,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       if(message.type==='PEGASO_GET_OPERATION')return {accepted:true,operation:window.__swStore.pegasoActiveOperation||null};
       if(message.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')return {accepted:true,status:status()};
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
+      if(message.type==='STUDYWING_SOUND_PREVIEW') return {accepted:true,played:true};
       if(message.type==='STUDYWING_ACHIEVEMENT_CLAIM')return {accepted:false,reason:'fixture'};
       return {accepted:true};
     };
@@ -505,6 +509,25 @@ async function checkChristmasThemes() {
       assert.equal(await root.getAttribute('data-visual-style'), 'standard');
       await checkPalette(root, appearance);
     }
+    for (const [page, neighbors] of [[popup, ['h1', '#status']], [floating, ['.identity', '.close']]]) {
+      const tree = page.locator('.christmas-header-tree');
+      assert.equal(await tree.getAttribute('aria-hidden'), 'true');
+      const visual = await tree.evaluate(async (node, neighbors) => {
+        const bounds = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        const image = new Image();
+        image.src = node.src || style.backgroundImage.match(/^url\("(.+)"\)$/)?.[1];
+        await image.decode();
+        const [left, right] = neighbors.map(selector => node.closest('.brand-header, .header').querySelector(selector).getBoundingClientRect());
+        return { width: bounds.width, height: bounds.height, source: new URL(image.src).pathname,
+          size: [image.naturalWidth, image.naturalHeight], clear: left.right <= bounds.left && bounds.right <= right.left };
+      }, neighbors);
+      assert.ok(visual.width > 0 && visual.width <= 32);
+      assert.equal(visual.height, page === popup ? 22 : 32);
+      assert.equal(visual.source, '/assets/christmas/header-tree.png');
+      assert.deepEqual(visual.size, [32, 32]);
+      assert.equal(visual.clear, true);
+    }
     for (const [page, selector] of [[popup, '.brand-logo-gaming'], [floating, '.header-logo-gaming'], [floating, '.launcher-mascot']]) {
       const mascot = await page.locator(selector).evaluate(async node => {
         const style = getComputedStyle(node);
@@ -583,6 +606,7 @@ async function checkChristmasThemes() {
       assert.equal(await game.locator('#overlay').isHidden(), true);
       await popup.locator('input[name="visualStyle"][value="gaming"]').check();
       assert.equal(await floatingRoot.getAttribute('data-visual-style'), 'gaming');
+      for (const page of [popup, floating]) assert.equal(await page.locator('.christmas-header-tree').isHidden(), true);
       assert.equal(await floatingRoot.getAttribute('data-bar-style'), 'parchment');
       await preferences(floating, true);
       await floatingChoice.check();
@@ -592,6 +616,7 @@ async function checkChristmasThemes() {
       assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'gaming');
       await floating.locator('input[name="studywing-visual-style"][value="standard"]').check();
       assert.equal(await mainRoot.getAttribute('data-extension-theme'), 'standard');
+      for (const page of [popup, floating]) assert.equal(await page.locator(".christmas-header-tree").isHidden(), true);
       assert.equal(await popup.evaluate(() => window.__swStore.extensionTheme), null);
       assert.deepEqual(await popup.evaluate(() => window.__swStore.studywingAchievements), state);
       assert.deepEqual(await popup.evaluate(() => window.__swStore.gamingCosmetics), cosmetics);
@@ -602,9 +627,68 @@ async function checkChristmasThemes() {
   console.log('PASS: Christmas light/dark, three sizes, IT/EN, contrast, synchronized selection, system appearance, fallback, and preserved Gaming data');
 }
 
+async function checkNotificationSounds() {
+  for (const [style, language, extensionTheme] of [
+    ['standard', 'it', null], ['gaming', 'en', null], ['standard', 'en', 'christmas'],
+  ]) {
+    const {popup, floating, context} = await pair(style, 'medium', 'light', 'pegaso', 'reduce', {
+      plumePilotLanguage: language, extensionTheme, soundNotificationsEnabled: true, notificationVolume: 37,
+    });
+    try {
+      await popup.locator('#preferencesTab').click();
+      await popup.locator('#behaviorSectionTitle').click();
+      await floating.locator('[data-tab="preferences"]').click();
+      await floating.locator('#studywing-behavior-preferences-heading').click();
+      const popupSound = popup.locator('#notificationSound');
+      const floatingSound = floating.locator('[data-setting="notification-sound"]');
+      const label = language === 'it' ? 'Campanelli' : 'Sleigh bells';
+      for (const select of [popupSound, floatingSound]) {
+        assert.equal(await select.locator('option[value="sleigh-bells"]').textContent(), label);
+      }
+      await popupSound.selectOption('sleigh-bells');
+      await floating.waitForFunction(() => window.__swStore.notificationSound === 'sleigh-bells');
+      assert.equal(await floatingSound.inputValue(), 'sleigh-bells');
+      for (const [page, button] of [[popup, '#previewNotificationSound'], [floating, '[data-action="preview-notification-sound"]']]) {
+        await page.locator(button).click();
+        const message = await page.evaluate(() => window.__commands.find(message => message.type === 'STUDYWING_SOUND_PREVIEW'));
+        assert.equal(message.sound, 'sleigh-bells');
+        assert.equal(Number(message.volume), 37);
+      }
+      // Exercise both playback consumers with actual HTMLAudio in Chromium.
+      if (language === 'it') {
+        const offscreen = await context.newPage();
+        await offscreen.goto(base + 'offscreen-audio.html');
+        await floating.addScriptTag({url: base + 'bridge.js'});
+        for (const [page, type] of [[offscreen, 'PLUMEPILOT_OFFSCREEN_PLAY'], [floating, 'STUDYWING_SOUND_PLAY']]) {
+          const result = await page.evaluate(async type => {
+            const play = HTMLMediaElement.prototype.play;
+            let sample;
+            HTMLMediaElement.prototype.play = async function () {
+              await play.call(this);
+              sample = { path: new URL(this.currentSrc).pathname, volume: this.volume, duration: this.duration, paused: this.paused };
+            };
+            const response = await window.__swReceive({type, sound: 'sleigh-bells', volume: 37});
+            return { response, sample };
+          }, type);
+          assert.equal(result.response?.played, true, type);
+          assert.equal(result.sample.path, '/assets/audio/sleigh-bells.mp3');
+          assert.equal(result.sample.volume, .37);
+          assert.equal(result.sample.paused, false);
+          assert.ok(result.sample.duration > 1 && result.sample.duration < 1.2);
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log('PASS: sleigh-bells catalogue, both menus and languages, preview messages, native offscreen and fallback audio');
+}
+
 
 try {
-  if (process.argv.includes('--christmas-only')) await checkChristmasThemes();
+  if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();
+  else if (process.argv.includes('--christmas-only')) await checkChristmasThemes();
   else {
     await checkActionAnimation();
     if (!process.argv.includes('--animation-only')) await checkMenuUx();

@@ -116,6 +116,7 @@ globalThis.PlumePilotLanguage.addMessages({
   "Cerca Obiettivi, video e test da completare, senza risolvere i test.": "Find unfinished Objectives, videos, and quizzes without answering the quizzes.",
   "Cerca Obiettivi, video o test ancora da completare, dando priorità ai capitoli indicati come incompleti, nell’ordine del corso. La ricerca parte solo quando premi il pulsante. Il video viene selezionato senza forzarne la riproduzione; il test viene mostrato senza risolverlo, anche se l’autoplay ignora o completa automaticamente i test.": "Find unfinished Objectives, videos, or quizzes in course order, prioritizing chapters marked as incomplete. The search starts when you press the button. It selects a video without forcing playback and opens a quiz without answering it, regardless of the autoplay quiz settings.",
   "Chiaro": "Light",
+  "Campanelli": "Sleigh bells",
   "Chitarra": "Guitar",
   "Chiudi il pannello Novità": "Close what’s new",
   "Chiudi le novità": "Dismiss what’s new",

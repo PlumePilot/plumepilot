@@ -11,10 +11,13 @@
         light: Object.freeze({ pausa: Object.freeze({
           background: "assets/christmas/winter-light.png",
           celestial: "assets/christmas/sun.png",
+          snow: Object.freeze({ count: 26, color: "#fffdf1a6" }),
         }) }),
         dark: Object.freeze({ pausa: Object.freeze({
           background: "assets/christmas/winter-dark.png",
           celestial: "assets/christmas/moon.png",
+          snow: Object.freeze({ count: 26, color: "#bed9eee0" }),
+          sleigh: Object.freeze({ source: "assets/christmas/sleigh.png", start: 32, duration: 11 }),
         }) }),
       }),
     }),

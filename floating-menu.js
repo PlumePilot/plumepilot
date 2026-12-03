@@ -2184,6 +2184,7 @@
           font-display: swap;
         }
         :host {
+          --sw-xmas-header-tree: url("__PP_XMAS_HEADER_TREE__");
           --sw-xmas-mascot-light: url("__PP_XMAS_MASCOT_LIGHT__");
           --sw-xmas-mascot-dark: url("__PP_XMAS_MASCOT_DARK__");
           --sw-text: #1f2937;
@@ -3890,6 +3891,7 @@
             <div class="subtitle" data-role="platform-subtitle"></div>
             <div class="state" data-role="state"></div>
           </div>
+          <span class="christmas-header-tree" aria-hidden="true"></span>
           <button class="close" type="button" aria-label="Riduci il menu" title="Riduci">−</button>
         </div>
         <nav class="menu-tabs" data-count="4" role="tablist" aria-label="Sezioni del menu PlumePilot">
@@ -4089,7 +4091,7 @@
               <fieldset class="preference-group" aria-labelledby="studywing-floating-sound-heading">
                 <label id="studywing-floating-sound-heading" class="preference-group-heading gaming-control-row sound-heading"><span>Notifiche sonore</span><span class="gaming-control-sprite sound-notification-control-sprite" data-role="sound-notification-control-sprite" aria-hidden="true"></span><input data-setting="sound-notifications-enabled" type="checkbox"></label>
                 <div class="preference-options sound-options" data-role="sound-controls">
-                  <label><span>Suono</span><select class="ux-select" data-setting="notification-sound" aria-label="Suono delle notifiche"><option value="chirp">Cinguettio</option><option value="trumpets">Trombe</option><option value="guitar">Chitarra</option><option value="violin">Violino</option></select></label>
+                  <label><span>Suono</span><select class="ux-select" data-setting="notification-sound" aria-label="Suono delle notifiche"><option value="chirp">Cinguettio</option><option value="trumpets">Trombe</option><option value="guitar">Chitarra</option><option value="violin">Violino</option><option value="sleigh-bells">Campanelli</option></select></label>
                   <label><span>Volume <output data-role="notification-volume-value">70%</output></span><input data-setting="notification-volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume delle notifiche sonore"></label>
                   <button class="bookmark-action" data-action="preview-notification-sound" type="button">Ascolta anteprima</button>
                 </div>
@@ -4130,6 +4132,7 @@
       __PP_MASCOT_IDLE_DARK__: mascotIdleDarkUrl,
       __PP_MASCOT_LOGO_LIGHT__: mascotLogoLightUrl,
       __PP_MASCOT_LOGO_DARK__: mascotLogoDarkUrl,
+      __PP_XMAS_HEADER_TREE__: chrome.runtime.getURL("assets/christmas/header-tree.png"),
       __PP_XMAS_MASCOT_LIGHT__: chrome.runtime.getURL("assets/christmas/mascot-logo-christmas-light.webp"),
       __PP_XMAS_MASCOT_DARK__: chrome.runtime.getURL("assets/christmas/mascot-logo-christmas-dark.webp"),
       __PP_PROGRESS_FRAME_LEFT__: progressFrameLeftUrl,

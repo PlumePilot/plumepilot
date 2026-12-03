@@ -54,3 +54,11 @@ Campo logico 960×400 (prima 960×540), Plume 64×64 con raggio di collisione 14
 Pausa? usa una scena invernale originale per le varianti Natale chiaro e scuro. Standard e Gaming usano l’ambiente originale. Il cambio di tema durante una partita sostituisce le risorse visive quando sono pronte e conserva il progresso. Il sole e la luna seguono l’arco originale usando il timer di gioco e si fermano durante la pausa. Le immagini invernali mancanti usano la scena originale.
 
 Pausa? uses original snowy scenes for Christmas Light and Dark. Standard and Gaming use the original environment. Theme changes apply ready artwork during play and preserve progress. The sun and moon follow the original arc using the game clock and stop while paused. The original scene is the fallback for a missing winter backdrop. [Theme guide](features/theme-system.md)
+
+Entrambe le varianti Natale mostrano neve leggera. Solo Natale scuro mostra la slitta sopra la luna per un attraversamento fra 32 e 43 secondi di gioco. Gli effetti sono dietro gli oggetti, si fermano durante la pausa e spariscono quando la pagina è nascosta o il movimento ridotto è attivo. Il movimento ridotto conserva il sole e la luna come indicatori del tempo.
+
+Both Christmas variants show light snowfall. In Christmas Dark, the sleigh crosses once above the moon between 32 and 43 seconds of gameplay. Both effects draw behind gameplay objects, freeze with pause and are hidden when the page is hidden or reduced motion is enabled. Reduced motion retains the sun and moon as progress indicators. [Screenshots and measurements](features/christmas-animations-preview/README.md)
+
+Con l’audio attivo, la slitta riproduce la registrazione dei campanelli al 20%, 50% e 80% del passaggio, con volume più alto al centro.
+
+With sound enabled, the sleigh plays the bell recording at 20%, 50% and 80% of its crossing, with the highest volume at the center.
