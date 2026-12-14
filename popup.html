@@ -275,18 +275,19 @@
             <span class="confirmed-exams-chevron" aria-hidden="true"></span>
           </button>
           <div id="confirmedExamsPanel" class="confirmed-exams-panel" hidden>
-            <section id="loadedPassedGroup" class="loaded-outcome-group" hidden>
-              <h3 class="loaded-outcome-heading">Superati <span id="loadedPassedCount"></span></h3>
+                <label class="ux-select-row commission-year-filter"><span>Anno</span> <select class="ux-select" data-role="commission-year"></select></label>
+            <details id="loadedPassedGroup" class="loaded-outcome-group" data-outcome="passed">
+                  <summary class="loaded-outcome-heading">Superati <span id="loadedPassedCount"></span></summary>
               <div id="loadedPassedExamList" class="commission-exam-list confirmed-exam-list"></div>
-            </section>
-            <section id="loadedFailedGroup" class="loaded-outcome-group" hidden>
-              <h3 class="loaded-outcome-heading">Non superati <span id="loadedFailedCount"></span></h3>
+            </details>
+            <details id="loadedFailedGroup" class="loaded-outcome-group" data-outcome="failed">
+                  <summary class="loaded-outcome-heading">Non superati <span id="loadedFailedCount"></span></summary>
               <div id="loadedFailedExamList" class="commission-exam-list confirmed-exam-list"></div>
-            </section>
-            <section id="loadedOtherGroup" class="loaded-outcome-group" hidden>
-              <h3 class="loaded-outcome-heading">Altri esiti <span id="loadedOtherCount"></span></h3>
+            </details>
+            <details id="loadedOtherGroup" class="loaded-outcome-group" data-outcome="other">
+                  <summary class="loaded-outcome-heading">Altri esiti <span id="loadedOtherCount"></span></summary>
               <div id="loadedOtherExamList" class="commission-exam-list confirmed-exam-list"></div>
-            </section>
+            </details>
           </div>
         </div>
 

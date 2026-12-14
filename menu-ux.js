@@ -172,6 +172,14 @@
     }, true);
   }
 
+  function operationProgressText(operation) {
+    const message = operation?.message;
+    // The test builder shares a kind between PDF and HTML and reports detail in its own window.
+    if (operation?.phase === "building" && (!message || message === "Creazione TESTS in corso…"))
+      return "Creazione del documento in corso…";
+    return message || "";
+  }
+
   const operationItems = { turbo: "complete-tests", objectives: "complete-objectives",
     tests: "test-collection", materials: "study-materials" };
   function applyActionLayout(root, value, operation) {
@@ -375,7 +383,35 @@
     return { render };
   }
 
+  function commissionExamYear(exam) {
+    const value = typeof exam?.date_exam === "string" ? exam.date_exam.trim() : "";
+    const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(value);
+    const local = /^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/.exec(value);
+    const [year, month, day] = iso ? iso.slice(1).map(Number) : local ? local.slice(1).map(Number).reverse() : [];
+    if (!year || year < 1000 || (iso && value.length > 10 && !Number.isFinite(Date.parse(value)))) return "";
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+      ? String(year) : "";
+  }
+
+  function filterCommissionYears(select, exams, allLabel, undatedLabel) {
+    const selected = select.value;
+    const years = [...new Set(exams.map(commissionExamYear))].sort().reverse();
+    const options = [["all", allLabel], ...years.map(year => [year || "undated", year || undatedLabel])];
+    if (JSON.stringify(options) !== select.dataset.options) {
+      select.replaceChildren(...options.map(([value, label]) => {
+        const option = select.ownerDocument.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        return option;
+      }));
+      select.dataset.options = JSON.stringify(options);
+      select.value = options.some(([value]) => value === selected) ? selected : "all";
+    }
+    return select.value === "all" ? exams : exams.filter(exam => (commissionExamYear(exam) || "undated") === select.value);
+  }
+
   globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, courseProgressPositionLabel, bindCourseNavigation,
-    bindExpansionScroll, loadSharedStyles, ensureGamingFont, applyActionLayout, createActionAnimations, bindLayoutEditor,
-    updateExportBlockHint });
+    bindExpansionScroll, loadSharedStyles, ensureGamingFont, operationProgressText, applyActionLayout, createActionAnimations,
+    bindLayoutEditor, filterCommissionYears, updateExportBlockHint });
 })();

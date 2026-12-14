@@ -7,7 +7,7 @@ title: "PlumePilot Privacy Policy"
 
 [Versione italiana](../)
 
-Last updated: 22 September 2026.
+Last updated: 14 December 2026.
 
 ## 1. Controller and contact details
 
@@ -36,26 +36,17 @@ PlumePilot does not directly request the user's name, email address, student ID 
 
 ## 4. Authentication and requests to supported platforms
 
-The supported platforms use a session token to authorise its requests. PlumePilot may temporarily detect in memory the authorisation header already used by the page and use it exclusively to communicate over HTTPS with the services of the current platform required by its features.
+For features that require a signed-in session, PlumePilot can use the authorisation header already used by the page. It holds the token in memory in the supported page context and uses it for HTTPS requests to the current platform's service.
 
-The token:
-
-- is not saved in the extension's storage;
-- is not recorded in logs;
-- is not sent to the developer;
-- is lost when the page context is closed or reloaded.
+PlumePilot does not save the token in extension storage, include it in exports, record it in logs or send it to the developer. It discards the token when the page closes or reloads, on observable context or session retirement, or after 15 minutes without valid activity that renews its retention. The provider determines session validity. PlumePilot can observe only the context changes, logout signals and rejections made visible to the page.
 
 Requests may include reading course structure, activities and test sources, as well as completing Tests or Objectives when expressly enabled by the user.
 
 ## 5. Examination-board monitoring
 
-When examination-board monitoring is enabled, PlumePilot may:
+When the user enables examination-board monitoring, PlumePilot makes explicit periodic reads of the platform's exam service from a supported tab with a session available. It keeps selected fields shown to the user, snapshots needed to detect changes and notification state. Changes can trigger badges and a sound alert according to the user's preferences.
 
-1. observe and reuse a recent exam response already received by the current platform page;
-2. if necessary, make an additional HTTPS request to the same service of the current platform using the current session authorisation temporarily;
-3. store locally the fields required to display exam status and recognise changes.
-
-PlumePilot does not modify exam information held by the current platform or send it to the developer.
+History is scoped to the platform and the normal, private or container browsing context where supported. History in normal profiles and containers can survive logout. It can therefore remain visible after an account change in the same browsing context. Private records are held in memory and cleared at the end of private browsing or the browser session. The user can delete exam data from the menu. PlumePilot does not change examination records held by the provider or send them to the developer.
 
 ## 6. PDF, EPUB and HTML materials
 
@@ -65,18 +56,11 @@ PlumePilot does not upload generated documents to its own servers or to third-pa
 
 ## 7. Data stored locally
 
-The browser's local storage may contain:
+Persistent extension storage in the browser profile can hold preferences, autoplay limit settings and state, Achievement data, EXP, rewards and records used to avoid duplicate rewards. It also holds non-private exam history as described in section 5. These records can remain in the profile until the user deletes them or uninstalls PlumePilot.
 
-- extension preferences;
-- temporary operation state;
-- caches required to avoid duplicate requests or completions;
-- Autoplay limit settings and state;
-- normalised exam information and examination-board notification history;
-- Achievement, EXP and reward state, together with records required to prevent duplicate rewards.
+Data needed to prepare an export, such as material references and test content, can be held temporarily in the browser's extension-only session memory. The state is removed after verified completion or cancellation. If the outcome is uncertain, temporary state can remain until cleanup is verified or the browser session ends. Files the user has already saved remain at the chosen destination.
 
-This data remains in the browser profile until the user deletes it or uninstalls PlumePilot.
-
-While exports are being prepared, data relating to materials or tests may be stored temporarily in the extension's local storage. This temporary data is removed when the operation is completed or cancelled.
+PlumePilot can reuse read-only data such as course structure, metadata and material references from volatile page caches. Reuse is limited to the active context and to valid data. Reloading or closing the page and observable context or session changes invalidate the relevant caches.
 
 ## 8. Recipients and external services
 
@@ -104,7 +88,7 @@ Donations to the project are voluntary and do not unlock features or result in d
 
 The user can:
 
-- use **Delete exam data** to remove examination-board information and caches;
+- use **Delete exam data** to remove examination-board history, badges and temporary data for the current browsing context;
 - reset Achievements to remove Achievements, EXP and rewards;
 - uninstall PlumePilot to request that the browser remove the local storage associated with the extension.
 

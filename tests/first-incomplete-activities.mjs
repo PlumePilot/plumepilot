@@ -212,10 +212,10 @@ const preferences = vm.createContext({
 });
 vm.runInContext(extract("  function sendState(", "  chrome.storage.local.remove(\"startFromFirstIncomplete\");", bridge), preferences);
 preferences.readAndSendState(true);
-assert.equal(messages.at(-1).autoplaySkipCompletedVideos, false, "replay remains the default for existing users");
+assert.equal(messages.findLast(message => message.type === "PEGASO_AUTONEXT_STATE").autoplaySkipCompletedVideos, false, "replay remains the default for existing users");
 skipPreference = true;
 preferences.readAndSendState(false);
-assert.equal(messages.at(-1).autoplaySkipCompletedVideos, true, "the selected preference reaches playback state");
+assert.equal(messages.findLast(message => message.type === "PEGASO_AUTONEXT_STATE").autoplaySkipCompletedVideos, true, "the selected preference reaches playback state");
 console.log("PASS: earliest incomplete Obiettivi/videos/tests; stale 100% master/cache; safe routes; visual fallback; current-chapter precheck; bookmark never answers tests; autoplay preference propagation");
 
 // A master candidate can prove complete only after visual fallback. Restart

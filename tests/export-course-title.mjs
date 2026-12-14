@@ -35,7 +35,10 @@ for (const format of ["pdf", "epub", "materials", "tests"]) {
     setExportCollectionStatus() {},
     removeExportCollectionToastAfter() {},
     enabled: false,
-    materialOutlineCache: new Map([["course-A", {sectionSignature: "Modulo", outline}]]),
+    materialOutlineCache: new Map(),
+    apiMaterialOutline: async () => outline,
+    testSourceExpiry: () => Infinity,
+    storeAcademicEntry: (cache, key, value) => cache.set(key, value),
     collectCourseMaterialsViaApi: async (_collectionFormat, _sections, collected) => {
       entered();
       await pending;
@@ -51,6 +54,7 @@ for (const format of ["pdf", "epub", "materials", "tests"]) {
     requestExportTestLesson: async () => ({ok: true, data: {test: {id: 123}}}),
     requestTestSourceWithRetry: async () => ({ok: true, data: {questions: [{question: "A?"}]}}),
     testSourceCache: new Map(),
+    materialLinkCache: new Map(),
   });
   context.window.top = context.window;
   vm.runInContext(format === "tests" ? tests : materials, context);

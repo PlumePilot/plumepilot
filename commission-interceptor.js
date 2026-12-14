@@ -1,10 +1,6 @@
 (() => {
   "use strict";
 
-  const STUDYWING_DEBUG = false;
-  const debugLog = (...values) => {
-    if (STUDYWING_DEBUG) console.info(...values);
-  };
   if (window !== window.top || window.__studyWingCommissionInterceptorInstalled) return;
   window.__studyWingCommissionInterceptorInstalled = true;
 
@@ -17,7 +13,8 @@
   const TURBO_API_RESPONSE = "STUDYWING_TURBO_API_RESPONSE";
   const TURBO_API_CANCEL = "STUDYWING_TURBO_API_CANCEL";
   const PAGE_LESSON_SNAPSHOT = "STUDYWING_PAGE_LESSON_SNAPSHOT";
-  const PAGE_LESSON_SNAPSHOT_REQUEST = "STUDYWING_PAGE_LESSON_SNAPSHOT_REQUEST";
+  const AUTH_RETIRED = "STUDYWING_AUTH_CONTEXT_RETIRED";
+  const AUTH_IDLE = "STUDYWING_AUTH_CREDENTIAL_IDLE";
   const PLATFORM_API_ORIGINS = Object.freeze([
     ["pegaso", "pegaso.multiversity.click", "https://lms-api.prod.pegaso.multiversity.click"],
     ["mercatorum", "mercatorum.multiversity.click", "https://lms-api.prod.mercatorum.multiversity.click"],
@@ -28,26 +25,68 @@
     ([, pageDomain]) => pageHostname === pageDomain || pageHostname.endsWith(`.${pageDomain}`),
   );
   if (!platformEntry) return;
-  const [PLATFORM_ID, PLATFORM_DOMAIN, API_ORIGIN] = platformEntry;
+  const [PLATFORM_ID, , API_ORIGIN] = platformEntry;
   const API_TIMEOUT_MS = 15000;
-  const COMMISSION_CACHE_MS = 10 * 60 * 1000;
-  let lastPayload = null;
+  const AUTH_RETENTION_MS = 15 * 60 * 1000;
+  let generation = 0;
+  let bearerExpires = 0;
+  let bearerTimer;
+  let bearerExpired = false;
+  let currentVisit = visit();
+  let observeProgress = false;
   let bearerToken = null;
   let pendingCommissionRequest = null;
   let activeCommissionRequest = null;
   let commissionController = null;
   const turboControllers = new Map();
   const courseOutlines = new Map();
-  const pageLessonSnapshots = new Map();
-
-  function isTargetUrl(value) {
-    try {
-      const url = new URL(String(value), window.location.href);
-      return url.origin === API_ORIGIN && url.pathname === TARGET_PATH;
-    } catch {
-      return false;
-    }
+  function visit() {
+    const path = window.location.pathname ?? new URL(window.location.href).pathname;
+    return path.match(/\/videolezioni\/([A-Za-z0-9_-]{3,80})(?:\/|$)/i)?.[1] ?? path;
   }
+
+  function clearAuthorization() {
+    bearerToken = null;
+    bearerExpires = 0;
+    clearTimeout(bearerTimer);
+    cancelCommissionRequest();
+    for (const controller of turboControllers.values()) controller.abort();
+    turboControllers.clear();
+  }
+
+  function retireAuthentication() {
+    generation++;
+    bearerExpired = false;
+    courseOutlines.clear();
+    clearAuthorization();
+    window.postMessage({ type: AUTH_RETIRED }, window.location.origin || "*");
+  }
+
+  function checkVisit() {
+    const current = visit();
+    if (current !== currentVisit) {
+      currentVisit = current;
+      retireAuthentication();
+    } else if (bearerExpires && Date.now() >= bearerExpires) {
+      // An idle bearer is discarded without invalidating local work that
+      // already finished its authenticated collection.
+      bearerExpired = true;
+      clearAuthorization();
+      window.postMessage({ type: AUTH_IDLE }, window.location.origin || "*");
+    }
+    return generation;
+  }
+
+  function renewAuthorization() {
+    bearerExpires = Date.now() + AUTH_RETENTION_MS;
+    clearTimeout(bearerTimer);
+    bearerTimer = setTimeout(checkVisit, AUTH_RETENTION_MS);
+  }
+
+  // Retirement hints can only discard existing data. The provider still owns session validity.
+  window.addEventListener("pagehide", retireAuthentication);
+  window.addEventListener("popstate", checkVisit);
+  window.navigation?.addEventListener("currententrychange", checkVisit);
 
   function isCurrentPlatformApiUrl(value) {
     try {
@@ -70,13 +109,17 @@
     }
   }
 
-  function rememberAuthorization(headers, requestUrl, flushCommission = true) {
+  function rememberAuthorization(headers, requestUrl) {
     if (!headers || !isCurrentPlatformApiUrl(requestUrl)) return;
     try {
       const authorization = new Headers(headers).get("authorization")?.trim();
+      checkVisit();
       if (/^Bearer\s+\S+$/i.test(authorization || "")) {
+        // After idle cleanup there is no previous bearer left to compare.
+        if (bearerExpired || (bearerToken && bearerToken !== authorization)) retireAuthentication();
         bearerToken = authorization;
-        if (flushCommission) flushPendingCommissionRequest();
+        renewAuthorization();
+        flushPendingCommissionRequest();
       }
     } catch {
       // Ignore header shapes that the browser cannot normalize.
@@ -145,15 +188,6 @@
     const entries = normalizeCourseOutline(body);
     if (!entries.length) return null;
     courseOutlines.set(courseCode, entries);
-    for (const snapshot of pageLessonSnapshots.values()) {
-      if (snapshot.courseCode !== courseCode || snapshot.displayOrder) continue;
-      const outlineEntry = entries.find(
-        (entry) => entry.lpId === snapshot.lpId && entry.id === snapshot.paragraphId,
-      );
-      if (!outlineEntry) continue;
-      snapshot.displayOrder = outlineEntry.displayOrder;
-      window.postMessage(snapshot, "*");
-    }
     return entries;
   }
 
@@ -381,14 +415,14 @@
     };
   }
 
-  function normalizedLessonData(body) {
+  function normalizedLessonData(body, includeMaterial) {
     const playback = lessonPlayback(body);
     const progress = lessonProgress(body);
     return {
       dataAvailable: Array.isArray(body?.data) && body.data.length > 0,
       objective: lessonObjective(body),
       test: terminalTest(body),
-      material: lessonMaterial(body),
+      material: includeMaterial ? lessonMaterial(body) : null,
       playbackItems: playback.items,
       playbackDataComplete: playback.complete,
       progressItems: progress.items,
@@ -397,24 +431,20 @@
   }
 
   function publishPageLessonSnapshot(body, route) {
-    if (!route) return;
+    if (!observeProgress || !route || route.courseCode !== visit()) return;
+    if (!Array.isArray(body?.data) || body.data.length > 200) return;
     const outlineEntry = courseOutlines.get(route.courseCode)?.find(
-      (entry) => entry.lpId === route.lpId && entry.id === route.paragraphId,
+      entry => entry.lpId === route.lpId && entry.id === route.paragraphId,
     );
-    const snapshot = {
+    if (!outlineEntry) return;
+    const progress = lessonProgress(body);
+    if (!progress.complete) return;
+    window.postMessage({
       type: PAGE_LESSON_SNAPSHOT,
-      courseCode: route.courseCode,
-      displayOrder: outlineEntry?.displayOrder || null,
-      lpId: route.lpId,
-      paragraphId: route.paragraphId,
-      data: normalizedLessonData(body),
-    };
-    const key = `${route.courseCode}:${route.lpId}:${route.paragraphId}`;
-    pageLessonSnapshots.set(key, snapshot);
-    if (pageLessonSnapshots.size > 50) {
-      pageLessonSnapshots.delete(pageLessonSnapshots.keys().next().value);
-    }
-    window.postMessage(snapshot, "*");
+      ...route,
+      displayOrder: outlineEntry.displayOrder,
+      items: progress.items.map(({ title, ...item }) => item),
+    }, window.location.origin || "*");
   }
 
   async function parseApiResponse(response) {
@@ -431,8 +461,9 @@
   }
 
   async function executeTurboApiRequest(message) {
+    const requestGeneration = checkVisit();
     const courseCode = message.courseCode;
-    if (!validCourseCode(courseCode)) throw new Error("INVALID_COURSE_CODE");
+    if (!validCourseCode(courseCode) || courseCode !== visit()) throw new Error("INVALID_COURSE_CODE");
 
     if (message.action === "outline") {
       const cached = courseOutlines.get(courseCode);
@@ -511,22 +542,29 @@
           ...(options.headers || {}),
         },
       });
+      if (requestGeneration === generation && [401, 403].includes(response?.status)) retireAuthentication();
       const body = await parseApiResponse(response);
+      if (requestGeneration !== checkVisit() || controller.signal.aborted) throw new Error("REQUEST_ABORTED");
       if (message.action === "outline") {
         const entries = rememberCourseOutline(courseCode, body);
         if (!entries?.length) throw new Error("COURSE_OUTLINE_INCOMPLETE");
+        renewAuthorization();
         return { entries, source: "explicit-request" };
       }
       if (message.action === "lesson") {
-        return normalizedLessonData(body);
+        const lesson = normalizedLessonData(body, message.includeMaterial === true);
+        renewAuthorization();
+        return lesson;
       }
       if (message.action === "test-source") {
-        return normalizedTestSource(body);
+        const source = normalizedTestSource(body);
+        renewAuthorization();
+        return source;
       }
       return { completed: true };
     } finally {
       clearTimeout(timeout);
-      turboControllers.delete(message.requestId);
+      if (turboControllers.get(message.requestId) === controller) turboControllers.delete(message.requestId);
     }
   }
 
@@ -568,105 +606,64 @@
     };
   }
 
-  function publishBody(body, requestId = null) {
-    if (!Array.isArray(body?.data)) return;
-    const exams = body.data.slice(0, 200).map(normalizeExam).filter(Boolean);
-    lastPayload = { platformId: PLATFORM_ID, exams, capturedAt: Date.now() };
-    const resolvedRequestId = requestId || activeCommissionRequest?.id || pendingCommissionRequest?.id || null;
-    if (!requestId && commissionController) commissionController.abort();
-    pendingCommissionRequest = null;
+  function publishBody(body, request) {
+    const requestGeneration = checkVisit();
+    if (request !== activeCommissionRequest || request.generation !== requestGeneration || request.expiresAt <= Date.now() ||
+        !Array.isArray(body?.data) || body.data.length > 200) return;
+    const exams = body.data.map(normalizeExam).filter(Boolean);
+    renewAuthorization();
     window.postMessage({
       type: RESPONSE_MESSAGE,
-      payload: { ...lastPayload, requestId: resolvedRequestId },
-    }, "*");
-  }
-
-  function publishCommissionError(error, requestId = null) {
-    window.postMessage({
-      type: RESPONSE_MESSAGE,
-      payload: {
-        platformId: PLATFORM_ID,
-        error: typeof error === "string" ? error.slice(0, 120) : "REQUEST_FAILED",
-        requestId: requestId || activeCommissionRequest?.id || pendingCommissionRequest?.id || null,
-      },
-    }, "*");
-  }
-
-  function commissionPayloadIsFresh() {
-    return Boolean(lastPayload && Date.now() - Number(lastPayload.capturedAt) < COMMISSION_CACHE_MS);
+      payload: { platformId: PLATFORM_ID, requestId: request.id, exams },
+    }, window.location.origin || "*");
   }
 
   function requestCommissionExams(requestId, expiresAt) {
-    if (commissionPayloadIsFresh()) {
-      debugLog("[PlumePilot Commissione] Risposta recente riutilizzata dalla memoria della pagina.");
-      window.postMessage({
-        type: RESPONSE_MESSAGE,
-        payload: { ...lastPayload, requestId },
-      }, "*");
-      return;
-    }
-    pendingCommissionRequest = {
-      id: typeof requestId === "string" ? requestId : null,
-      expiresAt: Number.isFinite(Number(expiresAt)) ? Number(expiresAt) : Date.now() + 45000,
-    };
-    if (!bearerToken) {
-      debugLog("[PlumePilot Commissione] Controllo in attesa dell’autenticazione già usata dalla pagina.");
-    }
+    checkVisit();
+    if (pendingCommissionRequest?.expiresAt <= Date.now()) pendingCommissionRequest = null;
+    if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId) ||
+        !Number.isFinite(expiresAt) || expiresAt <= Date.now() || expiresAt - Date.now() > 45000 ||
+        activeCommissionRequest || pendingCommissionRequest) return;
+    pendingCommissionRequest = { id: requestId, expiresAt, generation: checkVisit() };
     flushPendingCommissionRequest();
   }
 
   function flushPendingCommissionRequest() {
-    if (!pendingCommissionRequest || activeCommissionRequest) return;
-    if (commissionPayloadIsFresh()) {
-      const request = pendingCommissionRequest;
-      pendingCommissionRequest = null;
-      window.postMessage({
-        type: RESPONSE_MESSAGE,
-        payload: { ...lastPayload, requestId: request.id },
-      }, "*");
-      return;
-    }
-    if (!bearerToken) return;
-    if (pendingCommissionRequest.expiresAt <= Date.now()) {
+    checkVisit();
+    const request = pendingCommissionRequest;
+    if (!request || activeCommissionRequest) return;
+    if (request.expiresAt <= Date.now()) {
       pendingCommissionRequest = null;
       return;
     }
-    if (typeof originalFetch !== "function") {
-      publishCommissionError("FETCH_UNAVAILABLE", pendingCommissionRequest.id);
-      pendingCommissionRequest = null;
-      return;
-    }
-
-    activeCommissionRequest = pendingCommissionRequest;
+    if (!bearerToken || typeof originalFetch !== "function") return;
+    activeCommissionRequest = request;
     pendingCommissionRequest = null;
-    commissionController = new AbortController();
-    let timedOut = false;
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      commissionController?.abort();
-    }, API_TIMEOUT_MS);
-    const request = activeCommissionRequest;
-    debugLog("[PlumePilot Commissione] Avvio del controllo automatico degli esami online.");
+    const controller = new AbortController();
+    commissionController = controller;
+    const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
 
     originalFetch.call(window, `${API_ORIGIN}${TARGET_PATH}`, {
       method: "GET",
-      headers: {
-        Accept: "application/json",
-        Authorization: bearerToken,
-      },
+      headers: { Accept: "application/json", Authorization: bearerToken },
       credentials: "include",
-      signal: commissionController.signal,
+      signal: controller.signal,
     })
-      .then(parseApiResponse)
-      .then((body) => publishBody(body, request.id))
-      .catch((error) => {
-        if (error?.name === "AbortError" && !timedOut) return;
-        if (error?.message === "API_401" || error?.message === "API_403") bearerToken = null;
-        publishCommissionError(timedOut ? "REQUEST_TIMEOUT" : error?.message || "REQUEST_FAILED", request.id);
+      .then(response => {
+        if (request === activeCommissionRequest && [401, 403].includes(response?.status)) retireAuthentication();
+        return parseApiResponse(response);
+      })
+      .then(body => { if (!controller.signal.aborted) publishBody(body, request); })
+      .catch(() => {
+        if (request !== activeCommissionRequest || request.generation !== checkVisit()) return;
+        window.postMessage({ type: RESPONSE_MESSAGE, payload: {
+          platformId: PLATFORM_ID, requestId: request.id, error: "REQUEST_FAILED",
+        } }, window.location.origin || "*");
       })
       .finally(() => {
         clearTimeout(timeout);
-        if (activeCommissionRequest === request) activeCommissionRequest = null;
+        if (activeCommissionRequest !== request) return;
+        activeCommissionRequest = null;
         commissionController = null;
         flushPendingCommissionRequest();
       });
@@ -679,42 +676,44 @@
     commissionController = null;
   }
 
-  function clearCommissionMemory() {
-    cancelCommissionRequest();
-    lastPayload = null;
-    debugLog("[PlumePilot Commissione] Cache temporanea degli esami eliminata.");
+  function observationRoute(url) {
+    if (!observeProgress) return null;
+    const outline = courseOutlineCode(url);
+    const lesson = detailedLessonRoute(url);
+    if (outline === visit() || lesson?.courseCode === visit()) return { outline, lesson };
+    return null;
   }
 
-  async function captureFetchResponse(response, requestUrl) {
-    if (!response?.ok) return;
-    const responseUrl = response.url || requestUrl;
-    const outlineCourseCode = courseOutlineCode(responseUrl);
-    const lessonRoute = detailedLessonRoute(responseUrl);
-    if (!isTargetUrl(responseUrl) && !outlineCourseCode && !lessonRoute) return;
+  function acceptObservation(body, route, capturedGeneration) {
+    if (!route || capturedGeneration !== checkVisit()) return;
+    if (route.outline) rememberCourseOutline(route.outline, body);
+    else publishPageLessonSnapshot(body, route.lesson);
+  }
+
+  function observesLogout(value) {
     try {
-      const body = await response.clone().json();
-      if (outlineCourseCode) {
-        rememberCourseOutline(outlineCourseCode, body);
-      } else if (lessonRoute) {
-        publishPageLessonSnapshot(body, lessonRoute);
-      } else {
-        publishBody(body);
-      }
-    } catch (error) {
-      console.warn("[PlumePilot] Impossibile leggere una risposta API della pagina.", error);
-    }
+      const url = new URL(value, window.location.href);
+      return (url.origin === API_ORIGIN || url.origin === window.location.origin) &&
+        /(?:^|\/)(?:logout|signout)(?:\/|$)/i.test(url.pathname);
+    } catch { return false; }
   }
 
   const originalFetch = window.fetch;
   if (typeof originalFetch === "function") {
     window.fetch = function studyWingFetch(input, init) {
       const requestUrl = typeof input === "string" || input instanceof URL ? input : input?.url;
-      const commissionRequest = isTargetUrl(requestUrl);
-      const lessonRequest = detailedLessonRoute(requestUrl);
-      rememberAuthorization(init?.headers || input?.headers, requestUrl, !commissionRequest);
+      if (observesLogout(requestUrl)) retireAuthentication();
+      else rememberAuthorization(init?.headers || input?.headers, requestUrl);
+      const capturedGeneration = checkVisit();
+      const route = observationRoute(requestUrl);
       const promise = originalFetch.call(this, input, init);
-      if (commissionRequest || courseOutlineCode(requestUrl) || lessonRequest) {
-        promise.then((response) => captureFetchResponse(response, requestUrl)).catch(() => {});
+      if (isCurrentPlatformApiUrl(requestUrl)) {
+        promise.then(async response => {
+          if (capturedGeneration !== checkVisit()) return;
+          if ([401, 403].includes(response?.status)) { retireAuthentication(); return; }
+          const effectiveRoute = route && response?.ok ? observationRoute(response.url || requestUrl) : null;
+          if (effectiveRoute) acceptObservation(await response.clone().json(), effectiveRoute, capturedGeneration);
+        }).catch(() => {});
       }
       return promise;
     };
@@ -723,58 +722,48 @@
   const originalOpen = XMLHttpRequest.prototype.open;
   const originalSend = XMLHttpRequest.prototype.send;
   const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
+  const requestUrls = new WeakMap();
   XMLHttpRequest.prototype.open = function studyWingOpen(method, url, ...rest) {
-    this.__studyWingRequestUrl = url;
+    requestUrls.set(this, url);
     return originalOpen.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.setRequestHeader = function studyWingSetRequestHeader(name, value) {
-    if (String(name).toLowerCase() === "authorization") {
-      rememberAuthorization(
-        { authorization: value },
-        this.__studyWingRequestUrl,
-        !isTargetUrl(this.__studyWingRequestUrl),
-      );
-    }
+    if (String(name).toLowerCase() === "authorization" && !observesLogout(requestUrls.get(this)))
+      rememberAuthorization({ authorization: value }, requestUrls.get(this));
     return originalSetRequestHeader.call(this, name, value);
   };
   XMLHttpRequest.prototype.send = function studyWingSend(...args) {
-    const outlineCourseCode = courseOutlineCode(this.__studyWingRequestUrl);
-    const lessonRoute = detailedLessonRoute(this.__studyWingRequestUrl);
-    if (isTargetUrl(this.__studyWingRequestUrl) || outlineCourseCode || lessonRoute) {
+    const url = requestUrls.get(this);
+    if (observesLogout(url)) retireAuthentication();
+    const capturedGeneration = checkVisit();
+    const route = observationRoute(url);
+    if (isCurrentPlatformApiUrl(url)) {
       this.addEventListener("loadend", () => {
-        if (this.status < 200 || this.status >= 300) return;
+        if (capturedGeneration !== checkVisit()) return;
+        if ([401, 403].includes(this.status)) { retireAuthentication(); return; }
+        if (!route || this.status < 200 || this.status >= 300) return;
+        const effectiveRoute = observationRoute(this.responseURL || url);
+        if (!effectiveRoute) return;
         try {
-          const body = this.responseType === "json"
-            ? this.response
-            : JSON.parse(this.responseText);
-          if (outlineCourseCode) rememberCourseOutline(outlineCourseCode, body);
-          else if (lessonRoute) publishPageLessonSnapshot(body, lessonRoute);
-          else publishBody(body);
-        } catch (error) {
-          console.warn("[PlumePilot] Impossibile leggere una risposta API XHR della pagina.", error);
-        }
+          const body = this.responseType === "json" ? this.response : JSON.parse(this.responseText);
+          acceptObservation(body, effectiveRoute, capturedGeneration);
+        } catch { /* A malformed response is unavailable for presentation. */ }
       }, { once: true });
     }
     return originalSend.apply(this, args);
   };
 
+  function safeFailure(error) {
+    if (error?.name === "AbortError") return "REQUEST_ABORTED";
+    return typeof error?.message === "string" && error.message.length <= 80 && /^(?:API_\d{3}|API_INVALID_RESPONSE|INVALID_[A-Z_]+|AUTH_UNAVAILABLE|COURSE_OUTLINE_INCOMPLETE|REQUEST_ABORTED)$/.test(error?.message)
+      ? error.message : "REQUEST_FAILED";
+  }
+
   window.addEventListener("message", (event) => {
     if (event.source !== window || !event.data) return;
-    if (event.data.type === PAGE_LESSON_SNAPSHOT_REQUEST) {
-      const requestedCourseCode = validCourseCode(event.data.courseCode)
-        ? event.data.courseCode
-        : null;
-      for (const snapshot of pageLessonSnapshots.values()) {
-        if (!requestedCourseCode || snapshot.courseCode === requestedCourseCode) {
-          const outlineEntry = courseOutlines.get(snapshot.courseCode)?.find(
-            (entry) => entry.lpId === snapshot.lpId && entry.id === snapshot.paragraphId,
-          );
-          window.postMessage({
-            ...snapshot,
-            displayOrder: outlineEntry?.displayOrder || snapshot.displayOrder || null,
-          }, "*");
-        }
-      }
+    if (event.data.type === "STUDYWING_PROGRESS_OBSERVATION_POLICY") {
+      observeProgress = event.data.enabled === true;
+      if (!observeProgress) courseOutlines.clear();
       return;
     }
     if (event.data.type === REQUEST_MESSAGE) {
@@ -786,7 +775,7 @@
       return;
     }
     if (event.data.type === CLEAR_MESSAGE) {
-      clearCommissionMemory();
+      cancelCommissionRequest();
       return;
     }
     if (event.data.type === TURBO_API_CANCEL) {
@@ -794,12 +783,13 @@
       turboControllers.clear();
       return;
     }
-    if (event.data.type !== TURBO_API_REQUEST || typeof event.data.requestId !== "string") return;
+    if (event.data.type !== TURBO_API_REQUEST || typeof event.data.requestId !== "string" ||
+        event.data.requestId.length > 100 || turboControllers.has(event.data.requestId) || turboControllers.size >= 16) return;
     executeTurboApiRequest(event.data)
       .then((data) => publishTurboApiResult(event.data.requestId, { ok: true, data }))
       .catch((error) => publishTurboApiResult(event.data.requestId, {
         ok: false,
-        error: error?.name === "AbortError" ? "REQUEST_ABORTED" : error?.message || "REQUEST_FAILED",
+        error: safeFailure(error),
       }));
   });
 })();

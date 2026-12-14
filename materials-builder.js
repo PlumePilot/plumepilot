@@ -1,35 +1,7 @@
 import { buildCourseEpub } from "./epub-core.mjs";
 
-const titleElement = document.getElementById("courseTitle");
-const summaryElement = document.getElementById("summary");
-const statusElement = document.getElementById("status");
-const progressElement = document.getElementById("progressBar");
-const pdfButton = document.getElementById("downloadPdf");
-const epubButton = document.getElementById("downloadEpub");
-const cancelButton = document.getElementById("cancelBuild");
-const missingCard = document.getElementById("missingCard");
-const missingList = document.getElementById("missingList");
-
-let job = null;
-let activeOperationId = null;
-let buildController = null;
-let building = false;
-let lastOperationMessage = "";
-let lastOperationUpdateAt = 0;
-
-const storageGet = (key) => new Promise((resolve, reject) => {
-  chrome.storage.local.get(key, (result) => chrome.runtime.lastError
-    ? reject(new Error(chrome.runtime.lastError.message))
-    : resolve(result[key]));
-});
-const storageRemove = (key) => new Promise((resolve) => chrome.storage.local.remove(key, resolve));
-const runtimeMessage = (message) => new Promise((resolve) => {
-  chrome.runtime.sendMessage(message, (response) => resolve(chrome.runtime.lastError
-    ? { accepted: false, reason: chrome.runtime.lastError.message }
-    : response));
-});
-
-const t = globalThis.PlumePilotLanguage?.translate || ((parts, ...values) => String.raw({ raw: parts }, ...values));
+const t = globalThis.PlumePilotLanguage?.translate ||
+  ((parts, ...values) => String.raw({ raw: parts }, ...values));
 
 function setBusy(value) {
   building = value;
@@ -47,13 +19,33 @@ function showFailures(failures) {
   missingCard.hidden = failures.length === 0;
 }
 
+const titleElement = document.getElementById("courseTitle");
+const summaryElement = document.getElementById("summary");
+const statusElement = document.getElementById("status");
+const progressElement = document.getElementById("progressBar");
+const pdfButton = document.getElementById("downloadPdf");
+const epubButton = document.getElementById("downloadEpub");
+const cancelButton = document.getElementById("cancelBuild");
+const missingCard = document.getElementById("missingCard");
+const missingList = document.getElementById("missingList");
+
+let job = null;
+let activeOperationId = null;
+let buildController = null;
+let building = false;
+let lastOperationMessage = "";
+let lastOperationUpdateAt = 0;
+
+const builder = globalThis.PlumePilotBuilderOperation;
+const runtimeMessage = builder.request;
+
 function updateOperation(message) {
   if (!activeOperationId) return;
   const now = Date.now();
   if (message === lastOperationMessage && now - lastOperationUpdateAt < 750) return;
   lastOperationMessage = message;
   lastOperationUpdateAt = now;
-  chrome.runtime.sendMessage({
+  runtimeMessage({
     type: "PEGASO_UPDATE_OPERATION",
     operationId: activeOperationId,
     patch: { phase: "building", message },
@@ -93,19 +85,6 @@ function claimExportAchievement() {
   });
 }
 
-async function invalidateFailedLinks(failures) {
-  const cacheKeys = [...new Set(failures
-    .map((failure) => failure.cacheKey)
-    .filter((cacheKey) => typeof cacheKey === "string" && cacheKey))];
-  if (!activeOperationId || !cacheKeys.length) return;
-  await runtimeMessage({
-    type: "PEGASO_INVALIDATE_MATERIAL_CACHE",
-    operationId: activeOperationId,
-    sourceTabId: job.courseTabId,
-    cacheKeys,
-  });
-}
-
 async function acquire(format) {
   const response = await runtimeMessage({ type: "PEGASO_ACQUIRE_OPERATION", kind: format });
   if (!response?.accepted) {
@@ -119,44 +98,32 @@ async function acquire(format) {
   });
 }
 
-async function release() {
-  const operationId = activeOperationId;
-  activeOperationId = null;
-  if (operationId) await runtimeMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
-}
-
-function releaseOnPageExit() {
-  if (!activeOperationId) return;
-  chrome.runtime.sendMessage({
-    type: "PEGASO_RELEASE_OPERATION",
-    operationId: activeOperationId,
-  });
-}
-
 async function build(format) {
   if (building || !job) return;
   setBusy(true);
   await globalThis.PlumePilotLanguage?.load();
   progressElement.style.width = "0%";
   progressElement.style.background = "";
-  cancelButton.hidden = format !== "epub";
+  cancelButton.hidden = false;
   cancelButton.disabled = false;
-  cancelButton.textContent = t`Annulla creazione EPUB`;
-  buildController = format === "epub" ? new AbortController() : null;
+  cancelButton.textContent = t`Annulla creazione`;
+  buildController = new AbortController();
 
   try {
     await acquire(format);
-    const result = format === "pdf"
-      ? await globalThis.PegasoPdfCore.buildCoursePdf(job.courseTitle, job.materials, setProgress)
-      : await buildCourseEpub(job.courseTitle, job.materials, setProgress, {
-        generatorVersion: chrome.runtime.getManifest().version,
-        // Approved for 2.35.1; retain an explicit diagnostic fallback.
-        regionalPreservation: new URLSearchParams(location.search).get("epubRegional") !== "0",
-        signal: buildController.signal,
-      });
+    const result = await builder.run(activeOperationId, "material-pdf", job.materials, (readPdf, signal) =>
+      format === "pdf"
+        ? globalThis.PegasoPdfCore.buildCoursePdf(job.courseTitle, job.materials, setProgress, undefined, { readPdf, signal })
+        : buildCourseEpub(job.courseTitle, job.materials, setProgress, {
+          generatorVersion: chrome.runtime.getManifest().version,
+          regionalPreservation: new URLSearchParams(location.search).get("epubRegional") !== "0",
+          signal, readPdf,
+        }), buildController.signal);
     const failures = [...(job.missing || []), ...(result.failures || [])];
     showFailures(failures);
-    await invalidateFailedLinks(result.failures || []);
+    if (buildController.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+    if (!await builder.commit(activeOperationId)) throw new Error(t`Operazione non trovata.`);
+    if (buildController.signal.aborted) throw new DOMException("Cancelled", "AbortError");
     progressElement.style.width = "100%";
     statusElement.textContent = t`${format.toUpperCase()} creato: ${result.included.length} dispense incluse${failures.length ? t`, ${failures.length} saltate` : ""}.`;
     download(
@@ -168,14 +135,16 @@ async function build(format) {
   } catch (error) {
     const cancelled = error?.name === "AbortError";
     statusElement.textContent = cancelled
-      ? t`Creazione EPUB annullata. Nessun file incompleto è stato scaricato.`
+      ? t`Creazione annullata. Nessun file incompleto è stato scaricato.`
       : t`Impossibile creare il ${format.toUpperCase()}: ${error?.message || t`errore sconosciuto`}`;
     progressElement.style.background = cancelled ? "#d99a24" : "#991b1b";
   } finally {
-    await release();
-    buildController = null;
     cancelButton.hidden = true;
-    setBusy(false);
+    buildController = null;
+    const released = await builder.releaseForReuse(activeOperationId);
+    activeOperationId = null;
+    if (released) setBusy(false);
+    else statusElement.textContent += " " + t`Rilascio dell’operazione non confermato. Chiudi la finestra di creazione.`;
   }
 }
 
@@ -183,33 +152,26 @@ cancelButton.addEventListener("click", () => {
   if (!buildController || buildController.signal.aborted) return;
   cancelButton.disabled = true;
   cancelButton.textContent = t`Annullamento in corso…`;
-  statusElement.textContent = t`Interruzione sicura della creazione EPUB…`;
+  statusElement.textContent = t`Interruzione della creazione…`;
   buildController.abort();
 });
 pdfButton.addEventListener("click", () => build("pdf"));
 epubButton.addEventListener("click", () => build("epub"));
-window.addEventListener("pagehide", releaseOnPageExit);
 
 async function start() {
   if (globalThis.PlumePilotLanguage) await PlumePilotLanguage.initializePage();
-  const jobId = new URLSearchParams(location.search).get("job");
-  if (!jobId) throw new Error(t`Identificativo della raccolta mancante.`);
-  const storageKey = `pegasoExportJob:${jobId}`;
-  job = await storageGet(storageKey);
-  if (!job?.materials?.length || job.format !== "materials") {
-    await storageRemove(storageKey);
-    if (job?.operationId) {
-      await runtimeMessage({ type: "PEGASO_RELEASE_OPERATION", operationId: job.operationId });
-    }
-    throw new Error(t`Impossibile trovare le dispense raccolte.`);
-  }
+  job = await builder.claim();
+  if (!job?.materials?.length) throw new Error(t`Impossibile trovare le dispense raccolte.`);
   titleElement.textContent = job.courseTitle;
   document.title = t`${job.courseTitle} – Dispense PlumePilot`;
   summaryElement.textContent = t`${job.materials.length} dispense pronte. Puoi scaricare entrambi i formati, uno alla volta, senza ripetere la raccolta.`;
   showFailures(job.missing || []);
   statusElement.textContent = t`Scegli PDF oppure EPUB.`;
-  await storageRemove(storageKey);
-  await runtimeMessage({ type: "PEGASO_RELEASE_OPERATION", operationId: job.operationId });
+  if (!await builder.releaseForReuse(job.operationId)) {
+    setBusy(true);
+    statusElement.textContent = t`Rilascio dell’operazione non confermato. Chiudi la finestra di creazione.`;
+    return;
+  }
   setBusy(false);
 }
 

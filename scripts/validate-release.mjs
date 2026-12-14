@@ -4,6 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { pdfjsModules, rejectsFirefoxDynamicImport, rejectsMinifiedJavaScript, verifyOfficialPdfjsDecoders } from "./pdfjs-decoder-integrity.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -34,14 +35,21 @@ async function validateWhatsNew(zip, browser) {
     throw new Error(`${browser}: testo delle Novità incompleto.`);
   }
 }
-const expectedPdfjsChecksums = new Map([
-  ["vendor/pdf.mjs", "43c67d941a73a2d65be72c97f5e68d9a7963df53b219cc1c0aa85f2b8bd1c9bd"],
-  ["vendor/pdf.worker.mjs", "08ee175af31a8537ee0ddee910717db78c6751e2016c4ddc3f033d5047ed5aa0"],
-]);
 const expectedReadableVendorChecksums = new Map([
   ["vendor/pdf-lib.js", "bb3ee8ff88640cd6f91da2febd8fefa2d537cab5f8ef852500c52241b6cf7514"],
   ["vendor/fontkit.umd.js", "d60739f02b41b636ee0cc2fb79ba589958144f9240e585dbc19e6a3b08d82825"],
   ["vendor/jszip.js", "e2e1be5c22d3f15b0b89e676d3eede94644529996d9898a6b1587c9908a78506"],
+]);
+const pdfLibSourceMapChecksum = new Map([
+  ["vendor/pdf-lib.js.map", "5e870f05e5370d5734bf90eed82a30fdc550e814cdfdaa24a7d98e34fd65e3e0"],
+]);
+// Used only after the exact upstream file hashes are checked. The exceptions
+// apply to a single constructor site and only to the constructor scan.
+const auditedFirefoxConstructors = new Map([
+  // JSZip 3.10.1 calls its legacy setImmediate shim with a function.
+  ["vendor/jszip.js", `callback = new Function("" + callback);`],
+  // Fontkit 1.1.1 selects native Function.prototype.bind on supported Firefox.
+  ["vendor/fontkit.umd.js", `bound = Function('binder', 'return function (' + boundArgs.join(',') + '){ return binder.apply(this,arguments); }')(binder);`],
 ]);
 const licenseFiles = [
   "LICENSE",
@@ -69,20 +77,26 @@ function assertNoMinifiedJavaScript(names, label) {
   }
 }
 
-async function assertFirefoxReviewSafe(zip, names) {
+async function assertFirefoxReviewSafe(zip, names, verifiedDecoders) {
   const findings = [];
   for (const name of names.filter((entry) => /\.(?:js|mjs|html)$/i.test(entry))) {
     const source = await zip.file(name).async("string");
+    const auditedConstructor = auditedFirefoxConstructors.get(name);
+    const constructorSource = auditedConstructor ? source.replace(auditedConstructor, "") : source;
     const checks = [
       ["eval call", /\beval\s*\(/],
-      ["Function constructor", /\b(?:new\s+)?Function\s*\(/],
-      ["dynamic import", /\bimport\s*\(\s*(?!["'`])/],
       ["Chromium offscreen API", /\bchrome\.offscreen\b/],
     ];
     for (const [label, pattern] of checks) {
       if (pattern.test(source)) findings.push(`${name}: ${label}`);
     }
-    if (name.endsWith(".js") && couldBeMinifiedCode(source)) {
+    if (/\b(?:new\s+)?Function\s*\(/.test(constructorSource)) findings.push(`${name}: Function constructor`);
+    if (rejectsFirefoxDynamicImport(name, source)) findings.push(`${name}: dynamic import`);
+    // Both pdf-lib 1.17.1 and this local source map have already been hash-checked.
+    const minificationSource = name === "vendor/pdf-lib.js"
+      ? source.replace("\n//# sourceMappingURL=pdf-lib.js.map", "")
+      : source;
+    if (rejectsMinifiedJavaScript(name, minificationSource, verifiedDecoders)) {
       findings.push(`${name}: AMO unknown/minified heuristic`);
     }
     if (!name.startsWith("vendor/") && /\.innerHTML\s*=\s*`[^`]*\$\{/s.test(source)) {
@@ -92,16 +106,6 @@ async function assertFirefoxReviewSafe(zip, names) {
   if (findings.length) {
     throw new Error(`Firefox: costrutti non review-safe:\n- ${findings.join("\n- ")}`);
   }
-}
-
-function couldBeMinifiedCode(source) {
-  if (/\/\/[#@]\s*sourceMappingURL\s*=/.test(source)) return true;
-  const normalized = source.replace(/\/\*[\s\S]*?\*\/|\/\/.+/g, "");
-  const lines = normalized.split("\n").slice(0, 29);
-  if (!lines.length) return false;
-  const indented = lines.filter((line) => /^\s+/.test(line)).length;
-  const huge = lines.filter((line) => line.length >= 500).length;
-  return (indented / (lines.length + 1)) * 100 < 20 || huge > 4;
 }
 
 async function assertChecksums(zip, expectedChecksums, label) {
@@ -182,8 +186,9 @@ for (const browser of expectedBrowsers) {
   const zip = await JSZip.loadAsync(bytes);
   const names = Object.keys(zip.files).filter((name) => !zip.files[name].dir);
   assertNoMinifiedJavaScript(names, browser);
+  const verifiedDecoders = await verifyOfficialPdfjsDecoders(zip, browser);
   if (!zip.file("manifest.json")) throw new Error(`${browser}: manifest.json non è alla radice.`);
-  if (names.some((name) => /(?:^|\/)(?:docs|scripts|release|test|tests|node_modules)\//.test(name) ||
+  if (names.some((name) => /(?:^|\/)(?:docs|scripts|release|test|tests|security|node_modules)\//.test(name) ||
     /^(?:plumepilot|studywing)-v/.test(name))) {
     throw new Error(`${browser}: struttura o file di sviluppo inattesi.`);
   }
@@ -196,7 +201,11 @@ for (const browser of expectedBrowsers) {
     throw new Error(`${browser}: scorciatoia temporanea N ancora registrata.`);
   }
   await validateWhatsNew(zip, browser);
-  if (browser === "firefox") await assertFirefoxReviewSafe(zip, names);
+  await assertChecksums(zip, expectedReadableVendorChecksums, browser);
+  if (browser === "firefox") {
+    await assertChecksums(zip, pdfLibSourceMapChecksum, browser);
+    await assertFirefoxReviewSafe(zip, names, verifiedDecoders);
+  }
   if (browser === "edge") {
     const packagedLocales = [...new Set(names.flatMap((name) => {
       const match = name.match(/^_locales\/([^/]+)\/messages\.json$/);
@@ -233,35 +242,8 @@ for (const browser of expectedBrowsers) {
     if (name.endsWith(".html")) assertHtmlReferences(zip, name, source, browser);
   }
   assertLicenseFiles(zip, browser);
-  await assertChecksums(
-    zip,
-    browser === "firefox"
-      ? new Map()
-      : expectedReadableVendorChecksums,
-    browser,
-  );
-  if (browser === "firefox") {
-    const pdfLibBytes = await zip.file("vendor/pdf-lib.js").async("nodebuffer");
-    const pdfLibChecksum = createHash("sha256").update(pdfLibBytes).digest("hex");
-    if (pdfLibChecksum === expectedReadableVendorChecksums.get("vendor/pdf-lib.js")) {
-      throw new Error("Firefox: rimozione del riferimento source map di pdf-lib assente.");
-    }
-    if (/sourceMappingURL/.test(pdfLibBytes.toString("utf8"))) {
-      throw new Error("Firefox: riferimento source map non incluso ancora presente in pdf-lib.");
-    }
-  }
-  for (const [pdfjsFile, expectedChecksum] of expectedPdfjsChecksums) {
-    const entry = zip.file(pdfjsFile);
-    if (!entry) throw new Error(`${browser}: distribuzione PDF.js leggibile mancante: ${pdfjsFile}.`);
-    const bytes = await entry.async("nodebuffer");
-    const checksum = createHash("sha256").update(bytes).digest("hex");
-    if (browser !== "firefox" && checksum !== expectedChecksum) {
-      throw new Error(`${browser}: checksum PDF.js inatteso: ${pdfjsFile}.`);
-    }
-    if (browser === "firefox" && checksum === expectedChecksum) {
-      throw new Error(`Firefox: trasformazione review-safe assente: ${pdfjsFile}.`);
-    }
-    const source = bytes.toString("utf8");
+  for (const pdfjsFile of Object.keys(pdfjsModules)) {
+    const source = await zip.file(pdfjsFile).async("string");
     if (/scriptTag|ActiveXObject|NullProtoObjectViaActiveX/.test(source)) {
       throw new Error(`${browser}: codice di compatibilità PDF.js legacy inatteso: ${pdfjsFile}.`);
     }
@@ -278,7 +260,8 @@ generatedChecksums.push(`${createHash("sha256").update(sourceBytes).digest("hex"
 const sourceZip = await JSZip.loadAsync(sourceBytes);
 const sourceNames = Object.keys(sourceZip.files).filter((name) => !sourceZip.files[name].dir);
 assertNoMinifiedJavaScript(sourceNames, "Sorgente AMO");
-for (const forbidden of ["exam-alert-test.js", "INSIDE_PLUMEPILOT.md", "scripts/build-inside-plumepilot.mjs"]) {
+await verifyOfficialPdfjsDecoders(sourceZip, "Sorgente AMO");
+for (const forbidden of ["AGENTS.md", "exam-alert-test.js", "INSIDE_PLUMEPILOT.md", "scripts/build-inside-plumepilot.mjs"]) {
   if (sourceZip.file(forbidden)) throw new Error(`Sorgente AMO: documentazione pubblica inattesa ${forbidden}.`);
 }
 for (const required of [
@@ -287,6 +270,7 @@ for (const required of [
   "THIRD_PARTY_NOTICES.md",
   "scripts/build-release.mjs",
   "scripts/validate-release.mjs",
+  "scripts/pdfjs-decoder-integrity.mjs",
   "whats-new.js",
 ]) {
   if (!sourceZip.file(required)) throw new Error(`Sorgente AMO: file mancante ${required}.`);
@@ -295,10 +279,11 @@ const sourceReadme = await sourceZip.file("AMO_SOURCE_README.md").async("string"
 if (!sourceReadme.includes(`PlumePilot ${expectedVersion}`) || !sourceReadme.includes(`plumepilot-v${expectedVersion}-firefox.zip`)) {
   throw new Error("Sorgente AMO: versione o nome del pacchetto non allineati al manifest.");
 }
-if (Object.keys(sourceZip.files).some((name) => name === ".git" || /(?:^|\/)(?:\.git|release|node_modules)\//.test(name))) {
-  throw new Error("Sorgente AMO: contiene metadati Git, artefatti di release o dipendenze installate.");
+if (Object.keys(sourceZip.files).some((name) => name === ".git" || /(?:^|\/)(?:\.git|release|node_modules|security|test|tests)\//.test(name))) {
+  throw new Error("Sorgente AMO: contiene metadati o file di sviluppo, release o dipendenze installate.");
 }
 await assertChecksums(sourceZip, expectedReadableVendorChecksums, "Sorgente AMO");
+await assertChecksums(sourceZip, pdfLibSourceMapChecksum, "Sorgente AMO");
 assertLicenseFiles(sourceZip, "Sorgente AMO");
 console.log(`${sourceFilename}: OK`);
 

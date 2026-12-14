@@ -69,7 +69,7 @@
   const TURBO_API_RESPONSE = "STUDYWING_TURBO_API_RESPONSE";
   const TURBO_API_CANCEL = "STUDYWING_TURBO_API_CANCEL";
   const PAGE_LESSON_SNAPSHOT = "STUDYWING_PAGE_LESSON_SNAPSHOT";
-  const PAGE_LESSON_SNAPSHOT_REQUEST = "STUDYWING_PAGE_LESSON_SNAPSHOT_REQUEST";
+
   const VIDEO_END_TOLERANCE_SECONDS = 0.75;
   const MAX_HANDLED_EXPORT_OPERATIONS = 20;
   const IS_MERCATORUM = /(?:^|\.)mercatorum\.multiversity\.click$/i.test(
@@ -131,10 +131,13 @@
   let achievementNotificationTimer = null;
   const pendingAchievementNotifications = [];
   const pendingTurboApiRequests = new Map();
+  const pendingAcademicReads = new Map();
+  let academicCacheGeneration = 0;
   const lessonApiCache = new Map();
   const courseProgressChapters = new Map();
   const pendingLessonVerificationAttempts = new Map();
   const materialLinkCache = new Map();
+  let materialLinkRevision = 0;
   const materialOutlineCache = new Map();
   const testSourceCache = new Map();
   const handledExportOperationIds = new Set();
@@ -258,11 +261,21 @@
       return;
     }
 
+    if (["STUDYWING_AUTH_CONTEXT_RETIRED", "STUDYWING_AUTH_CREDENTIAL_IDLE"].includes(event.data.type) && window === window.top) {
+      if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") retireAcademicCache();
+      else cancelPendingAcademicReads();
+      return;
+    }
+
     if (event.data.type === TURBO_API_RESPONSE) {
       const pending = pendingTurboApiRequests.get(event.data.requestId);
       if (!pending) return;
       pendingTurboApiRequests.delete(event.data.requestId);
       clearTimeout(pending.timeout);
+      if (pending.courseCode !== courseCodeFromUrl()) {
+        pending.resolve({ ok: false, error: "REQUEST_ABORTED" });
+        return;
+      }
       pending.resolve({
         ok: event.data.ok === true,
         data: event.data.data || null,
@@ -272,17 +285,21 @@
     }
 
     if (event.data.type === PAGE_LESSON_SNAPSHOT) {
+      if (window !== window.top || (!enabled && !courseProgressOverlayEnabled)) return;
       const courseCode = courseCodeFromUrl();
-      if (!courseCode || event.data.courseCode !== courseCode) return;
-      const displayOrder = Number(event.data.displayOrder);
-      if (!Number.isInteger(displayOrder) || displayOrder < 1 || !event.data.data) return;
-      rememberLessonResponse(courseCode, displayOrder, {
-        ok: true,
-        data: event.data.data,
-      }, {
-        lpId: event.data.lpId,
-        paragraphId: event.data.paragraphId,
-      }, true);
+      const { displayOrder, lpId, paragraphId, items } = event.data;
+      if (!courseCode || event.data.courseCode !== courseCode ||
+          ![displayOrder, lpId, paragraphId].every(value => Number.isSafeInteger(value) && value > 0) ||
+          displayOrder > 1000 || !Array.isArray(items) || items.length > 200 ||
+          items.some(item => !item || !["intro", "video", "test"].includes(item.contentType) ||
+            !Number.isFinite(item.percentage) || item.percentage < 0 || item.percentage > 100 ||
+            ![item.lp_item_id, item.lp_id, item.paragNumber].every(value => value === null || Number.isSafeInteger(value)))) return;
+      // Presentation only. Passive observations do not populate caches used to
+      // complete activities or award persisted chapter achievements.
+      rememberCourseProgressSnapshot(courseCode, displayOrder,
+        items.map(({ contentType, lp_item_id, lp_id, percentage, paragNumber }) =>
+          ({ contentType, lp_item_id, lp_id, percentage, paragNumber })),
+        true, { lpId, paragraphId }, true);
       return;
     }
 
@@ -324,6 +341,23 @@
       return;
     }
 
+    if (event.data.type === "PEGASO_EXPORT_HANDOFF_STATUS") {
+      const key = `export:${event.data.operationId}`;
+      if (key !== lastExportNotification?.key) return;
+      const message = {
+        "invalid-collection": t`La raccolta contiene dati non validi. Avvia una nuova raccolta.`,
+        "collection-limit": t`La raccolta supera i limiti di dimensione o di contenuto. Nessun file è stato creato.`,
+        "builder-unavailable": t`Impossibile aprire lo strumento di esportazione. Avvia una nuova raccolta.`,
+        "collection-cancelled": t`Raccolta annullata. Nessun file è stato creato.`,
+        "handoff-unverified": t`Impossibile verificare l’apertura dello strumento di esportazione.`,
+      }[event.data.outcome];
+      if (typeof message !== "string") return;
+      const isError = event.data.outcome !== "collection-cancelled";
+      lastExportNotification = { key, message, isError };
+      exportCollectionToast()?.show({ message, key, type: isError ? "error" : "info", terminal: true, durationMs: 15000 });
+      return;
+    }
+
     if (event.data.type === "PEGASO_CANCEL_EXPORT_COLLECTION") {
       const operationId =
         typeof event.data.operationId === "string"
@@ -346,23 +380,7 @@
     }
 
     if (event.data.type === "PEGASO_INVALIDATE_MATERIAL_CACHE") {
-      const courseCode = courseCodeFromUrl();
-      const prefix = courseCode ? `${courseCode}:` : null;
-      const cacheKeys = Array.isArray(event.data.cacheKeys)
-        ? event.data.cacheKeys
-        : [];
-      let invalidated = 0;
-
-      for (const cacheKey of cacheKeys) {
-        if (
-          prefix &&
-          typeof cacheKey === "string" &&
-          cacheKey.startsWith(prefix) &&
-          materialLinkCache.delete(cacheKey)
-        ) {
-          invalidated++;
-        }
-      }
+      const invalidated = invalidateMaterialLinks(courseCodeFromUrl(), event.data.cacheKeys);
 
       if (invalidated) {
         log(
@@ -1945,15 +1963,85 @@
     }
   }
 
+  function retireAcademicCache() {
+    academicCacheGeneration++;
+    lessonApiCache.clear();
+    courseProgressChapters.clear();
+    courseProgressState = null;
+    pendingLessonVerificationAttempts.clear();
+    materialLinkCache.clear();
+    materialOutlineCache.clear();
+    testSourceCache.clear();
+    playbackCourseOutline = null;
+    playbackOutlineCourseCode = null;
+    playbackCourseIndex = null;
+    playbackCourseIndexCode = null;
+    if (collectingCourseMaterials) exportCancelRequested = true;
+    cancelPendingAcademicReads();
+  }
+
+  function cancelPendingAcademicReads() {
+    for (const { timeout, resolve } of pendingTurboApiRequests.values()) {
+      clearTimeout(timeout);
+      resolve({ ok: false, error: "REQUEST_ABORTED" });
+    }
+    pendingTurboApiRequests.clear();
+    pendingAcademicReads.clear();
+  }
+
+  window.addEventListener("pagehide", retireAcademicCache);
+
+  function storeAcademicEntry(cache, key, value, limit = 1200) {
+    cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > limit) cache.delete(cache.keys().next().value);
+  }
+
+  function cachedResourceExpiry(value) {
+    try {
+      const query = new URL(value).searchParams;
+      const expires = query.get("Expires");
+      if (expires !== null) return /^\d{1,12}$/.test(expires) ? Number(expires) * 1000 : null;
+      const aws = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(query.get("X-Amz-Date") || "");
+      const seconds = query.get("X-Amz-Expires");
+      if (aws && /^\d{1,7}$/.test(seconds || "")) {
+        const [, y, m, d, h, min, sec] = aws;
+        const issued = Date.parse(`${y}-${m}-${d}T${h}:${min}:${sec}Z`);
+        return Number.isFinite(issued) ? issued + Number(seconds) * 1000 : null;
+      }
+      // Opaque query parameters convey no lifetime. The builder still
+      // validates the exact reference and can retire it on a failed download.
+      return query.size ? null : Infinity;
+    } catch {
+      return null;
+    }
+  }
+
+  function reusableMaterial(entry) {
+    return entry.expiry === null || Date.now() + 30_000 < entry.expiry;
+  }
+
+  function invalidateMaterialLinks(courseCode, cacheKeys) {
+    if (!courseCode || !Array.isArray(cacheKeys)) return 0;
+    let invalidated = 0;
+    for (const token of cacheKeys) {
+      if (typeof token !== "string" || !token.startsWith(courseCode + ":")) continue;
+      const key = token.slice(0, token.lastIndexOf(":"));
+      if (materialLinkCache.get(key)?.token === token && materialLinkCache.delete(key)) invalidated++;
+    }
+    return invalidated;
+  }
+
   function materialCacheKey(courseCode, lessonNumber) {
     return `${courseCode}:${Number(lessonNumber)}`;
   }
 
-  function cachedMaterial(courseCode, lessonNumber) {
+  function cachedMaterial(courseCode, { lessonNumber, identity }) {
     const entry = materialLinkCache.get(
       materialCacheKey(courseCode, lessonNumber),
     );
-    const url = entry?.status === "ready" ? validMaterialUrl(entry.url) : null;
+    const url = entry?.status === "ready" && entry.section === identity.sectionText &&
+      entry.chapterTitle === identity.chapterText && reusableMaterial(entry) ? validMaterialUrl(entry.url) : null;
     return url ? { ...entry, url } : null;
   }
 
@@ -1963,9 +2051,13 @@
 
     const key = materialCacheKey(courseCode, entry.lessonNumber);
     const previous = materialLinkCache.get(key);
-    materialLinkCache.set(key, {
+    // Opaque version avoids evicting a newer link when an earlier builder fails.
+    const token = key + ":" + ++materialLinkRevision;
+    storeAcademicEntry(materialLinkCache, key, {
       status: "ready",
+      token,
       url: safeUrl,
+      expiry: cachedResourceExpiry(safeUrl),
       section: entry.identity.sectionText,
       chapterTitle: entry.identity.chapterText,
       order: entry.order,
@@ -1975,15 +2067,15 @@
       lastAttemptAt: Date.now(),
       error: null,
     });
-    return true;
+    return token;
   }
 
   function rememberMaterialFailure(courseCode, entry, status, error) {
     const key = materialCacheKey(courseCode, entry.lessonNumber);
     const previous = materialLinkCache.get(key);
-    if (previous?.status === "ready" && validMaterialUrl(previous.url)) return;
+    if (previous?.status === "ready" && reusableMaterial(previous)) return;
 
-    materialLinkCache.set(key, {
+    storeAcademicEntry(materialLinkCache, key, {
       status,
       url: null,
       section: entry.identity.sectionText,
@@ -2005,7 +2097,7 @@
       url: cached.url,
       order: entry.order,
       lessonNumber: entry.lessonNumber,
-      cacheKey: materialCacheKey(courseCode, entry.lessonNumber),
+      cacheKey: cached.token,
       fromCache: true,
     };
   }
@@ -2276,6 +2368,7 @@
         );
 
         const link = await getChapterDispensaForEpub(item.identity, operationId);
+        ensureExportNotCancelled(operationId);
 
         if (!link) {
           continue;
@@ -2288,25 +2381,11 @@
           url: link.href,
           order: item.order,
           lessonNumber: item.lessonNumber,
-          cacheKey:
-            courseCode && item.lessonNumber
-              ? materialCacheKey(courseCode, item.lessonNumber)
-              : null,
+          cacheKey: courseCode && item.lessonNumber
+            ? rememberMaterial(courseCode, item, link.href, "visual-recovery") || null
+            : null,
           fromCache: false,
         });
-
-        if (courseCode && item.lessonNumber) {
-          rememberMaterial(
-            courseCode,
-            {
-              identity: item.identity,
-              order: item.order,
-              lessonNumber: item.lessonNumber,
-            },
-            link.href,
-            "visual-recovery",
-          );
-        }
 
         const missingIndex = missing.indexOf(item);
         if (missingIndex >= 0) {
@@ -2343,6 +2422,7 @@
           )
         : null;
 
+      ensureExportNotCancelled(operationId);
       if (!link || link === MATERIAL_LINK_ABSENT) {
         log("PDF recovery: Dispensa still unavailable:", item.chapter);
         continue;
@@ -2355,25 +2435,11 @@
         url: link.href,
         order: item.order,
         lessonNumber: item.lessonNumber,
-        cacheKey:
-          courseCode && item.lessonNumber
-            ? materialCacheKey(courseCode, item.lessonNumber)
-            : null,
+        cacheKey: courseCode && item.lessonNumber
+          ? rememberMaterial(courseCode, item, link.href, "visual-recovery") || null
+          : null,
         fromCache: false,
       });
-
-      if (courseCode && item.lessonNumber) {
-        rememberMaterial(
-          courseCode,
-          {
-            identity: item.identity,
-            order: item.order,
-            lessonNumber: item.lessonNumber,
-          },
-          link.href,
-          "visual-recovery",
-        );
-      }
 
       const missingIndex = missing.indexOf(item);
       if (missingIndex >= 0) missing.splice(missingIndex, 1);
@@ -2546,10 +2612,9 @@
       progressItems,
       progressDataComplete,
       routeKey,
-      material: response.data.material || previous.material || null,
       fetchedAt: Date.now(),
     };
-    lessonApiCache.set(key, nextEntry);
+    storeAcademicEntry(lessonApiCache, key, nextEntry);
     rememberCourseProgressSnapshot(
       courseCode,
       lessonNumber,
@@ -2590,7 +2655,6 @@
         dataAvailable: true,
         objective: activityPayload(entry.objective),
         test: activityPayload(entry.test),
-        material: entry.material,
         playbackItems: entry.videos || [],
         playbackDataComplete: entry.playbackDataComplete === true,
         progressItems: entry.progressItems || [],
@@ -2632,7 +2696,7 @@
       lpItemId,
       100,
     );
-    lessonApiCache.set(key, {
+    storeAcademicEntry(lessonApiCache, key, {
       ...previous,
       test: {
         id: previous.test?.id || null,
@@ -2664,7 +2728,7 @@
       lpItemId,
       100,
     );
-    lessonApiCache.set(key, {
+    storeAcademicEntry(lessonApiCache, key, {
       ...previous,
       objective: {
         lpId: Number(lpId),
@@ -2725,7 +2789,7 @@
     lessonParagraphId = lessonLpId,
     forceFresh = false,
   ) {
-    const cachedResponse = forceFresh ? null : cachedLessonResponse(
+    const cachedResponse = forceFresh || requiredData === "material" ? null : cachedLessonResponse(
       courseCode,
       lessonNumber,
       requiredData,
@@ -2753,6 +2817,7 @@
         lessonNumber,
         lpId: lessonLpId,
         paragraphId: lessonParagraphId,
+        includeMaterial: requiredData === "material" && Boolean(exportOperationId),
       });
       if (exportOperationId) ensureExportNotCancelled(exportOperationId);
       if (!response.ok) return response;
@@ -2829,7 +2894,8 @@
     const sectionSignature = initialSections.join("\u001f");
     const cached = materialOutlineCache.get(courseCode);
 
-    if (cached?.sectionSignature === sectionSignature && cached.outline?.length) {
+    if (cached?.sectionSignature === sectionSignature && cached.outline?.length &&
+        Date.now() - cached.fetchedAt <= API_LESSON_CACHE_FRESH_MS) {
       setExportCollectionStatus(
         t`Struttura del corso recuperata dalla cache: ${cached.outline.length} dispense.`,
         false,
@@ -2849,8 +2915,9 @@
       operationId,
     );
 
+    ensureExportNotCancelled(operationId);
     if (outline?.length) {
-      materialOutlineCache.set(courseCode, { sectionSignature, outline });
+      storeAcademicEntry(materialOutlineCache, courseCode, { sectionSignature, outline, fetchedAt: Date.now() }, 4);
     }
 
     return outline;
@@ -2973,9 +3040,14 @@
   }
 
   async function requestExportTestLesson(courseCode, entry, operationId) {
+    ensureExportNotCancelled(operationId);
+    // Exact provider route, distinct from the playback cache's display index.
+    const key = `export-test:${courseCode}:${entry.route.lpId}:${entry.route.id}`;
+    const cached = lessonApiCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt <= API_LESSON_CACHE_FRESH_MS) {
+      return { ok: true, data: { test: cached.test } };
+    }
     let response;
-    // Read fresh metadata: the playback cache is keyed by display number,
-    // which can collide between folders.
     for (let attempt = 0; attempt <= API_LESSON_RETRY_DELAYS_MS.length; attempt++) {
       ensureExportNotCancelled(operationId);
       response = await turboApiRequest("lesson", {
@@ -2984,7 +3056,10 @@
       });
       ensureExportNotCancelled(operationId);
       if (response.ok && response.data?.test &&
-          Number(response.data.test.lp_id) === entry.route.lpId) return response;
+          Number(response.data.test.lp_id) === entry.route.lpId) {
+        storeAcademicEntry(lessonApiCache, key, { test: response.data.test, fetchedAt: Date.now() });
+        return response;
+      }
       if (response.error === "AUTH_UNAVAILABLE") return response;
       if (attempt < API_LESSON_RETRY_DELAYS_MS.length) {
         setExportCollectionStatus(t`Recupero test: ${entry.identity.chapterText}…`, false, operationId);
@@ -3031,7 +3106,7 @@
     };
 
     const cachedCount = outline.filter((entry) =>
-      cachedMaterial(courseCode, entry.lessonNumber),
+      cachedMaterial(courseCode, entry),
     ).length;
     setExportCollectionStatus(
       cachedCount
@@ -3040,7 +3115,7 @@
       false,
       operationId,
     );
-    const firstCached = cachedMaterial(courseCode, 1);
+    const firstCached = cachedMaterial(courseCode, outline[0]);
     const firstLesson = firstCached
       ? { ok: true, data: { material: { url: firstCached.url } }, cached: true }
       : await requestLessonWithRetry(
@@ -3081,7 +3156,7 @@
       const entry = outline[index];
       const identity = entry.identity;
       const qualifiedChapter = `${identity.sectionText} — ${identity.chapterText}`;
-      const cached = cachedMaterial(courseCode, entry.lessonNumber);
+      const cached = cachedMaterial(courseCode, entry);
 
       if (cached) {
         apiMaterials.push(cachedMaterialAsExport(courseCode, entry, cached));
@@ -3168,10 +3243,9 @@
         url: materialUrl,
         order: entry.order,
         lessonNumber: entry.lessonNumber,
-        cacheKey: materialCacheKey(courseCode, entry.lessonNumber),
+        cacheKey: rememberMaterial(courseCode, entry, materialUrl, "api") || null,
         fromCache: false,
       });
-      rememberMaterial(courseCode, entry, materialUrl, "api");
       if (index + 1 < outline.length) {
         await exportSleep(API_MATERIAL_PACING_MS, operationId);
       }
@@ -3324,7 +3398,7 @@
               lessonNumber: materialOrder + 1,
             };
             const cached = collectionCourseCode
-              ? cachedMaterial(collectionCourseCode, cacheEntry.lessonNumber)
+              ? cachedMaterial(collectionCourseCode, cacheEntry)
               : null;
 
             if (cached) {
@@ -3377,6 +3451,7 @@
               );
             }
 
+            ensureExportNotCancelled(operationId);
             if (!link || link === MATERIAL_LINK_ABSENT) {
               const failure = {
                 chapter: qualifiedChapter,
@@ -3410,19 +3485,10 @@
               order: materialOrder,
               lessonNumber: cacheEntry.lessonNumber,
               cacheKey: collectionCourseCode
-                ? materialCacheKey(collectionCourseCode, cacheEntry.lessonNumber)
+                ? rememberMaterial(collectionCourseCode, cacheEntry, link.href, "visual") || null
                 : null,
               fromCache: false,
             });
-
-            if (collectionCourseCode) {
-              rememberMaterial(
-                collectionCourseCode,
-                cacheEntry,
-                link.href,
-                "visual",
-              );
-            }
 
             if (collectionFormat === "epub") {
               await exportSleep(EPUB_CHAPTER_PACING_MS, operationId);
@@ -3545,6 +3611,18 @@
     }
   }
 
+  function testSourceExpiry(source) {
+    let expiresAt = Infinity;
+    for (const question of source.questions) {
+      for (const item of [question, ...(question.answers || [])]) {
+        for (const image of item.images || []) {
+          expiresAt = Math.min(expiresAt, cachedResourceExpiry(image.url) ?? 0);
+        }
+      }
+    }
+    return expiresAt;
+  }
+
   function testSourceCacheKey(courseCode, lessonNumber, testId) {
     return `${courseCode}:${Number(lessonNumber)}:${Number(testId)}`;
   }
@@ -3643,24 +3721,8 @@
     const missing = [];
 
     try {
-      const sectionSignature = initialSections.join("\u001f");
-      const cachedOutline = materialOutlineCache.get(courseCode);
-      let outline = cachedOutline?.sectionSignature === sectionSignature
-        ? cachedOutline.outline
-        : await apiCourseOutline(
-            initialSections,
-            (sectionText, sectionIndex, sectionCount) =>
-              setExportCollectionStatus(
-                t`Preparazione test: sezione ${sectionIndex + 1}/${sectionCount}: ${sectionText}`,
-                false,
-                operationId,
-              ),
-            operationId,
-          );
+      let outline = await apiMaterialOutline(courseCode, initialSections, operationId);
       if (!outline?.length) throw new Error(t`Struttura del corso non disponibile`);
-      if (!cachedOutline || cachedOutline.sectionSignature !== sectionSignature) {
-        materialOutlineCache.set(courseCode, { sectionSignature, outline });
-      }
 
       const masterResponse = await turboApiRequest("outline", { courseCode });
       ensureExportNotCancelled(operationId);
@@ -3699,7 +3761,9 @@
         }
 
         const cacheKey = `${courseCode}:${entry.chapterKey}:${test.id}`;
-        let source = testSourceCache.get(cacheKey)?.source || null;
+        const cached = testSourceCache.get(cacheKey);
+        let source = cached && Date.now() - cached.fetchedAt <= API_LESSON_CACHE_FRESH_MS &&
+          cached.expiry > Date.now() + 30_000 ? cached.source : null;
         if (source && !testSourceMatchesExpectedTest(source, test, entry.identity.chapterText)) {
           testSourceCache.delete(cacheKey);
           source = null;
@@ -3727,7 +3791,10 @@
             continue;
           }
           source = response.data;
-          testSourceCache.set(cacheKey, { source, fetchedAt: Date.now() });
+          if (JSON.stringify(source).length <= 128 * 1024) {
+            storeAcademicEntry(testSourceCache, cacheKey,
+              { source, expiry: testSourceExpiry(source), fetchedAt: Date.now() }, 128);
+          }
         }
 
         collected.push({
@@ -4433,10 +4500,6 @@
         expectedKeys: null,
         expectedSignature: null,
       };
-      window.postMessage({
-        type: PAGE_LESSON_SNAPSHOT_REQUEST,
-        courseCode,
-      }, "*");
     }
     synchronizeCourseProgressOutline(courseProgressState);
     const domPercent = readPegasoCoursePercentage();
@@ -4580,6 +4643,7 @@
     items,
     complete,
     routeIdentity = null,
+    presentationOnly = false,
   ) {
     if (!complete) return;
     const state = ensureCourseProgressState();
@@ -4588,7 +4652,9 @@
     if (!normalized.length) return;
     const key = courseProgressRouteKey(courseCode, routeIdentity, normalized, lessonNumber);
     if (!key) return;
-    const previous = courseProgressChapters.get(key);
+    const stored = courseProgressChapters.get(key);
+    if (presentationOnly && stored?.presentationOnly === false) return;
+    const previous = stored?.presentationOnly === presentationOnly ? stored : null;
     const previousByKey = new Map(
       (previous?.items || []).map((item) => [progressItemKey(item), item]),
     );
@@ -4596,7 +4662,7 @@
       const old = previousByKey.get(progressItemKey(item));
       return old ? { ...item, percentage: Math.max(old.percentage, item.percentage) } : item;
     });
-    submitChapterVideoSnapshot(key, merged);
+    if (!presentationOnly) submitChapterVideoSnapshot(key, normalized);
     if (previous?.complete && previous.items.length === merged.length) {
       const increase = merged.reduce((total, item) => {
         const old = previousByKey.get(progressItemKey(item));
@@ -4610,7 +4676,7 @@
         state.sessionDelta += increase / (state.chapterCount * merged.length);
       }
     }
-    courseProgressChapters.set(key, { complete: true, items: merged });
+    storeAcademicEntry(courseProgressChapters, key, { complete: true, items: merged, presentationOnly });
     maybeRecalculateExactCourseProgress();
     publishCourseProgressStatus();
   }
@@ -4680,7 +4746,7 @@
     const chaptersSnapshot = lessonChapters.map((entry) => {
       const model = entry.keys
         .map((key) => courseProgressChapters.get(key))
-        .find((candidate) => candidate?.complete && candidate.items?.length);
+        .find((candidate) => candidate?.complete && !candidate.presentationOnly && candidate.items?.length);
       const modelComplete = model?.items.every((item) => item.percentage >= 100) === true;
       return {
         key: entry.keys[0],
@@ -4787,7 +4853,7 @@
     const state = ensureCourseProgressState();
     if (!state || state.courseCode !== courseCode) return false;
     const modelEntry = [...courseProgressChapters.entries()].find(([, candidate]) =>
-      candidate?.complete && candidate.items?.some(
+      candidate?.complete && !candidate.presentationOnly && candidate.items?.some(
         (item) => item.contentType === contentType && item.lpItemId === Number(lpItemId),
       ),
     );
@@ -4836,7 +4902,7 @@
         .filter((value) => Number.isInteger(value) && value > 0),
     );
     const candidates = [...courseProgressChapters.values()].filter((candidate) =>
-      candidate?.complete && (
+      candidate?.complete && !candidate.presentationOnly && (
         cachedLpIds.size === 0 ||
         candidate.items?.some((item) => cachedLpIds.has(Number(item.lpId)))
       ),
@@ -4904,14 +4970,16 @@
   }
 
   function turboApiRequest(action, payload = {}) {
-    return new Promise((resolve) => {
+    const readKey = ["outline", "lesson", "test-source"].includes(action) ? JSON.stringify([action, payload]) : null;
+    if (readKey && pendingAcademicReads.has(readKey)) return pendingAcademicReads.get(readKey);
+    const request = new Promise((resolve) => {
       const requestId = `studywing-${Date.now()}-${++turboApiRequestSequence}`;
       const timeout = setTimeout(() => {
         pendingTurboApiRequests.delete(requestId);
         resolve({ ok: false, error: "RESPONSE_TIMEOUT" });
       }, TURBO_API_RESPONSE_TIMEOUT_MS);
 
-      pendingTurboApiRequests.set(requestId, { resolve, timeout });
+      pendingTurboApiRequests.set(requestId, { resolve, timeout, courseCode: courseCodeFromUrl() });
       window.postMessage(
         {
           type: TURBO_API_REQUEST,
@@ -4922,6 +4990,12 @@
         "*",
       );
     });
+    if (!readKey) return request;
+    const shared = request.finally(() => {
+      if (pendingAcademicReads.get(readKey) === shared) pendingAcademicReads.delete(readKey);
+    });
+    pendingAcademicReads.set(readKey, shared);
+    return shared;
   }
 
   async function runApiTurboTests(results) {
@@ -5736,6 +5810,7 @@
   }
 
   async function getPlaybackCourseOutline(courseCode, options = {}) {
+    const generation = academicCacheGeneration;
     if (
       playbackOutlineCourseCode === courseCode &&
       playbackCourseOutline?.length
@@ -5752,7 +5827,7 @@
       null,
       () => playbackDiscoveryCancelled(options),
     );
-    if (!outline) return null;
+    if (!outline || generation !== academicCacheGeneration || courseCode !== courseCodeFromUrl()) return null;
 
     playbackCourseOutline = outline;
     playbackOutlineCourseCode = courseCode;
@@ -5760,6 +5835,7 @@
   }
 
   async function getPlaybackCourseIndex(courseCode, options = {}) {
+    const generation = academicCacheGeneration;
     if (
       options.forceRefresh !== true &&
       playbackCourseIndexCode === courseCode &&
@@ -5776,6 +5852,7 @@
     ) {
       if (playbackDiscoveryCancelled(options)) return null;
       response = await turboApiRequest("outline", { courseCode });
+      if (generation !== academicCacheGeneration || courseCode !== courseCodeFromUrl()) return null;
       if (response.ok && Array.isArray(response.data?.entries)) break;
       if (attempt === COURSE_INDEX_RETRY_DELAYS_MS.length) break;
       await sleep(COURSE_INDEX_RETRY_DELAYS_MS[attempt]);

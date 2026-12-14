@@ -378,11 +378,38 @@
     }
   }
 
+  function removeImportedActions(source) {
+    const { PDFArray, PDFDict, PDFName } = PDFLib;
+    const name = PDFName.of;
+    const dropped = new Set(["/FileAttachment", "/Sound", "/Movie", "/Screen", "/RichMedia", "/3D", "/Widget", "/Popup"]);
+    const actions = ["A", "AA", "PA", "AF", "Popup"].map(name);
+    for (const page of source.getPages()) {
+      // The new document supplies its own index and navigation. Do not copy
+      // interactive actions or associated files from imported pages.
+      for (const key of ["AA", "PresSteps", "AF"]) page.node.delete(name(key));
+      const annotations = source.context.lookup(page.node.get(name("Annots")));
+      if (annotations === undefined) continue;
+      if (!(annotations instanceof PDFArray)) {
+        page.node.delete(name("Annots"));
+        continue;
+      }
+      for (let index = annotations.size() - 1; index >= 0; index--) {
+        const annotation = annotations.lookup(index);
+        if (!(annotation instanceof PDFDict) || dropped.has(annotation.lookup(name("Subtype"))?.toString())) {
+          annotations.remove(index);
+          continue;
+        }
+        for (const key of actions) annotation.delete(key);
+      }
+    }
+  }
+
   async function buildCoursePdf(
     courseTitle,
     materials,
     onProgress = () => {},
     fetchImpl = globalThis.fetch,
+    { readPdf, signal } = {},
   ) {
     const { PDFDocument, StandardFonts } = PDFLib;
     const document = await PDFDocument.create();
@@ -405,13 +432,15 @@
       });
 
       try {
-        const response = await fetchImpl(material.url);
-
-        if (!response.ok) {
-          throw new Error(t`Download non riuscito (HTTP ${response.status})`);
+        signal?.throwIfAborted();
+        let bytes;
+        if (readPdf) bytes = (await readPdf(material.url)).bytes;
+        else {
+          const response = await fetchImpl(material.url);
+          if (!response.ok) throw new Error(t`Download non riuscito (HTTP ${response.status})`);
+          bytes = new Uint8Array(await response.arrayBuffer());
         }
-
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        signal?.throwIfAborted();
         const source = await PDFDocument.load(bytes, {
           ignoreEncryption: true,
           updateMetadata: false,
@@ -422,6 +451,7 @@
           throw new Error(t`Il PDF non contiene pagine`);
         }
 
+        removeImportedActions(source);
         const copiedPages = await document.copyPages(source, sourceIndices);
         let firstPage = null;
 
@@ -438,10 +468,11 @@
           pageCount: copiedPages.length,
         });
       } catch (error) {
+        signal?.throwIfAborted();
         failures.push({
           chapter: material.chapter,
           reason: error?.message || t`Errore PDF sconosciuto`,
-          cacheKey: material.cacheKey || null,
+          cacheKey: error?.resourceFailure === "reference-unavailable" ? material.cacheKey : null,
         });
       }
 

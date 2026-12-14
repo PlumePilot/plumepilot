@@ -508,3 +508,11 @@ html[data-menu-size="large"], :host([data-menu-size="large"]) { --christmas-tab-
   :root[data-extension-theme="christmas"] .ux-select,
   :host([data-extension-theme="christmas"]) .ux-select { background-image: none; }
 }
+
+.commission-year-filter {
+  margin-block: 8px 6px;
+}
+
+summary.loaded-outcome-heading {
+  cursor: pointer;
+}

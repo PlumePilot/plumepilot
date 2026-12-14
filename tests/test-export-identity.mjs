@@ -13,6 +13,9 @@ const context = vm.createContext({
   ensureExportNotCancelled() {},
   setExportCollectionStatus() {},
   exportSleep: async () => {},
+  lessonApiCache: new Map(),
+  API_LESSON_CACHE_FRESH_MS: 300000,
+  storeAcademicEntry: (cache, key, value) => cache.set(key, value),
   API_LESSON_RETRY_DELAYS_MS: [750, 1500],
 });
 vm.runInContext(interceptor.slice(interceptor.indexOf("  function normalizeCourseOutline("),
@@ -125,6 +128,8 @@ context.turboApiRequest = async () => ++requests < 3
   ? {ok:true, data:{}}
   : {ok:true, data:{test:{id:6559, lp_id:26}}};
 assert.equal((await context.requestExportTestLesson("course", {lessonNumber:5, route:{lpId:26,id:26}, identity:{chapterText:"test"}}, "test")).ok, true);
+assert.equal(requests, 3);
+assert.equal((await context.requestExportTestLesson("course", {lessonNumber:1, route:{lpId:26,id:26}}, "test")).data.test.id, 6559);
 assert.equal(requests, 3);
 context.ensureExportNotCancelled = () => { throw new Error("cancelled"); };
 await assert.rejects(context.requestExportTestLesson("course", {}, "test"), /cancelled/);

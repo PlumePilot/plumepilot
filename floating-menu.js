@@ -67,7 +67,6 @@
     courseProgressThresholdEnabled: false,
     autoplayStopAt70Enabled: false,
     autoplayStopAt70BypassedCourses: {},
-    courseProgressThresholdNotified: {},
     playbackErrorRecovery: "automatic",
     soundNotificationsEnabled: false,
     notificationSound: "chirp",
@@ -80,11 +79,6 @@
     floatingMenuPosition: DEFAULT_POSITION,
     floatingMenuLayout: floatingLayoutApi.DEFAULT_LAYOUT,
     commissionCheckEnabled: false,
-    commissionExams: [],
-    commissionExamsCapturedAt: null,
-    commissionUnseenExamIds: [],
-    pegasoActiveOperation: null,
-    studywingLastNotification: null,
     studywingAchievements: null,
     gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
   };
@@ -137,7 +131,7 @@
       }
     }
   }
-  const pendingThresholdClaims = new Set();
+  const observedThresholds = new Set();
   const silentlyAcknowledgedThresholds = new Set();
 
   function courseStorageKey(courseCode) {
@@ -730,25 +724,16 @@
   }
 
   async function claimCourseThreshold(courseCode, silent = false) {
-    const storageKey = courseStorageKey(courseCode);
-    if (!storageKey || pendingThresholdClaims.has(storageKey)) return;
-    if (courseScopedValue(settings.courseProgressThresholdNotified, courseCode) === true) return;
-    pendingThresholdClaims.add(storageKey);
-    const response = await runtimeMessage({
-      type: "PEGASO_COURSE_THRESHOLD_CLAIM",
-      platformId: PLATFORM_ID,
-      courseCode,
-    });
-    pendingThresholdClaims.delete(storageKey);
-    if (
-      response?.accepted &&
-      !silent &&
-      settings.courseProgressThresholdEnabled === true
-    ) {
+    if (!courseStorageKey(courseCode) || observedThresholds.has(courseCode)) return;
+    observedThresholds.add(courseCode);
+    if (!silent && settings.courseProgressThresholdEnabled === true) {
       showCourseThresholdToast();
-      const soundResult = await runtimeMessage({ type: "STUDYWING_SOUND_EVENT", eventId: `course-threshold:${PLATFORM_ID}:${courseCode}` });
+      const soundResult = await runtimeMessage({ type: "STUDYWING_SOUND_EVENT", eventId: `course-threshold:${crypto.randomUUID()}` });
       if (soundResult?.achievement?.accepted) {
-        window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: soundResult.achievement }, "*");
+        const { achievement, awardedExp, newUnlockIds, levelUp, level } = soundResult.achievement;
+        window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: {
+          accepted: true, achievement: { id: achievement.id, title: achievement.title }, awardedExp, newUnlockIds, levelUp, level,
+        } }, "*");
       }
     }
   }
@@ -1016,7 +1001,9 @@
 
   function runtimeMessage(message) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(message, (response) => {
+      chrome.runtime.sendMessage(message.type.startsWith("PEGASO_")
+        ? { ...message, documentToken: globalThis[Symbol.for("studywing.bridge.instance")]?.operationDocument }
+        : message, (response) => {
         resolve(
           chrome.runtime.lastError
             ? { accepted: false, reason: chrome.runtime.lastError.message }
@@ -1024,6 +1011,18 @@
         );
       });
     });
+  }
+
+  let operationRefresh = 0;
+  async function refreshOperation() {
+    if (window !== window.top) return;
+    const refresh = ++operationRefresh;
+    const response = await runtimeMessage({ type: "PEGASO_GET_OPERATION" });
+    if (refresh !== operationRefresh) return;
+    const previous = settings.pegasoActiveOperation;
+    settings.pegasoActiveOperation = response?.operation ?? null;
+    renderOperation();
+    actionAnimations.operationChanged({ oldValue: previous, newValue: settings.pegasoActiveOperation });
   }
 
   function claimFloatingAchievement(achievementId) {
@@ -1156,6 +1155,7 @@
 
   function operationLabel(operation) {
     if (!operation) return "";
+    if (operation.phase === "building") return localized(menuUx.operationProgressText(operation));
     if (operation.kind === "turbo")
       return localized(operation.message) || t`Test automatici in esecuzione…`;
     if (operation.kind === "objectives")
@@ -1422,7 +1422,8 @@
       (busy && !collectingTests) || (collectingTests && stopping);
     menuUx.updateExportBlockHint(ui.testCollection, collectingTests ? null : operation);
     ui.findFirstIncomplete.disabled = settings.enabled === false || busy;
-    const isExportCollection = operation?.kind === "tests" || operation?.kind === "materials";
+    const building = operation?.phase === "building";
+    const isExportCollection = !building && (operation?.kind === "tests" || operation?.kind === "materials");
     const bannerMessage = busy ? operationLabel(operation) : "";
     ui.activeOperationBanner.hidden = !busy;
     ui.activeOperationBanner.textContent = bannerMessage;
@@ -1430,7 +1431,7 @@
     ui.activeOperationBanner.dataset.compact = String(isExportCollection);
     menuUx.applyActionLayout(ui.coursePanel, settings.floatingMenuLayout, operation);
 
-    if (busy && !isExportCollection) {
+    if (busy && !isExportCollection && !building) {
       clearTimeout(feedbackTimer);
       ui.status.dataset.error = "false";
       ui.status.textContent = bannerMessage;
@@ -1551,6 +1552,16 @@
     ui?.launcher.classList.remove("commission-alert");
   }
 
+  let commissionObservation = {};
+  let commissionRefresh = 0;
+  async function refreshCommissionObservation() {
+    const refresh = ++commissionRefresh;
+    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" });
+    if (refresh !== commissionRefresh) return;
+    commissionObservation = settings.commissionCheckEnabled === true && result?.accepted === true ? result : {};
+    renderCommissionExams();
+  }
+
   function renderCommissionExams() {
     if (!ui) return;
     const commissionOnlyPage = isCommissionOnlyPage();
@@ -1588,12 +1599,12 @@
     lastCommissionOnlyPage = commissionOnlyPage;
 
     const unseenIds =
-      enabled && Array.isArray(settings.commissionUnseenExamIds)
-        ? settings.commissionUnseenExamIds.map(normalizeCommissionUnseenId).filter(Boolean)
+      enabled && Array.isArray(commissionObservation.commissionUnseenExamIds)
+        ? commissionObservation.commissionUnseenExamIds.map(normalizeCommissionUnseenId).filter(Boolean)
         : [];
     const unseenSet = new Set(unseenIds);
-    const allExams = Array.isArray(settings.commissionExams)
-      ? settings.commissionExams
+    const allExams = Array.isArray(commissionObservation.commissionExams)
+      ? commissionObservation.commissionExams
       : [];
     ui.notificationBadge.hidden = unseenIds.length === 0;
     ui.notificationBadge.dataset.overflow = String(unseenIds.length > 9);
@@ -1636,13 +1647,14 @@
       (exam) => !commissionStates.isLoadedExam(exam),
     );
     const loadedExams = allExams.filter(commissionStates.isLoadedExam);
-    const passedExams = loadedExams.filter(
+    const filteredExams = menuUx.filterCommissionYears(ui.commissionYear, loadedExams, t`Tutti gli anni`, t`Data non disponibile`);
+    const passedExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "passed",
     );
-    const failedExams = loadedExams.filter(
+    const failedExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "failed",
     );
-    const otherExams = loadedExams.filter(
+    const otherExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "other",
     );
     sortCommissionExams(openExams, unseenSet);
@@ -1650,7 +1662,7 @@
       sortCommissionExams(group, unseenSet);
 
     ui.commissionEmpty.hidden = openExams.length > 0;
-    ui.commissionEmpty.textContent = settings.commissionExamsCapturedAt
+    ui.commissionEmpty.textContent = commissionObservation.commissionExamsCapturedAt
       ? t`Nessun esame in attesa o ancora da confermare.`
       : t`Nessun esame da mostrare. Il controllo partirà quando la piattaforma renderà disponibile la sessione autenticata.`;
     for (const exam of openExams) {
@@ -1678,8 +1690,11 @@
       [failedExams, ui.loadedFailedGroup, ui.loadedFailedCount],
       [otherExams, ui.loadedOtherGroup, ui.loadedOtherCount],
     ]) {
-      section.hidden = group.length === 0;
-      count.textContent = `(${group.length})`;
+      const outcome = section.dataset.outcome;
+      const unread = loadedExams.filter(exam =>
+        commissionStates.loadedOutcome(exam) === outcome && unseenSet.has(commissionExamKey(exam))
+      ).length;
+      count.textContent = `(${group.length})${unread ? t` · ${unread} da leggere` : ""}`;
     }
     if (!loadedExams.length) {
       ui.confirmedToggle.setAttribute("aria-expanded", "false");
@@ -1687,13 +1702,14 @@
     }
   }
 
-  function markCommissionNotificationsSeen() {
+  async function markCommissionNotificationsSeen() {
     if (
-      !Array.isArray(settings.commissionUnseenExamIds) ||
-      !settings.commissionUnseenExamIds.length
+      !Array.isArray(commissionObservation.commissionUnseenExamIds) ||
+      !commissionObservation.commissionUnseenExamIds.length
     )
       return;
-    writeSetting("commissionUnseenExamIds", []);
+    await runtimeMessage({ type: "PEGASO_COMMISSION_MARK_SEEN" });
+    refreshCommissionObservation();
   }
 
   function closePanel() {
@@ -1905,6 +1921,7 @@
       if (acknowledge) claimFloatingAchievement("open-floating-menu");
       requestChapterLimitStatus();
       requestCourseProgressStatus();
+      refreshCommissionObservation();
       placePanel();
       if (acknowledge && activeMenuTab === "exams") markCommissionNotificationsSeen();
       ui.close.focus();
@@ -4012,18 +4029,19 @@
                 <span class="confirmed-chevron" aria-hidden="true"></span>
               </button>
               <div id="studywing-confirmed-exams" class="confirmed-panel" hidden>
-                <section class="loaded-outcome-group" data-role="loaded-passed-group" hidden>
-                  <h3 class="loaded-outcome-heading">Superati <span data-role="loaded-passed-count"></span></h3>
+                <label class="ux-select-row commission-year-filter"><span>Anno</span> <select class="ux-select" data-role="commission-year"></select></label>
+                <details class="loaded-outcome-group" data-role="loaded-passed-group" data-outcome="passed">
+                  <summary class="loaded-outcome-heading">Superati <span data-role="loaded-passed-count"></span></summary>
                   <div class="commission-list confirmed-list" data-role="loaded-passed-list"></div>
-                </section>
-                <section class="loaded-outcome-group" data-role="loaded-failed-group" hidden>
-                  <h3 class="loaded-outcome-heading">Non superati <span data-role="loaded-failed-count"></span></h3>
+                </details>
+                <details class="loaded-outcome-group" data-role="loaded-failed-group" data-outcome="failed">
+                  <summary class="loaded-outcome-heading">Non superati <span data-role="loaded-failed-count"></span></summary>
                   <div class="commission-list confirmed-list" data-role="loaded-failed-list"></div>
-                </section>
-                <section class="loaded-outcome-group" data-role="loaded-other-group" hidden>
-                  <h3 class="loaded-outcome-heading">Altri esiti <span data-role="loaded-other-count"></span></h3>
+                </details>
+                <details class="loaded-outcome-group" data-role="loaded-other-group" data-outcome="other">
+                  <summary class="loaded-outcome-heading">Altri esiti <span data-role="loaded-other-count"></span></summary>
                   <div class="commission-list confirmed-list" data-role="loaded-other-list"></div>
-                </section>
+                </details>
               </div>
               <p class="commission-note">L’elenco principale mostra gli esami il cui esito non è ancora stato caricato dalla piattaforma.</p>
               </div>
@@ -4344,6 +4362,7 @@
       ),
       commissionEmpty: shadow.querySelector('[data-role="commission-empty"]'),
       commissionList: shadow.querySelector('[data-role="commission-list"]'),
+      commissionYear: shadow.querySelector('[data-role="commission-year"]'),
       confirmedToggle: shadow.querySelector('[data-action="toggle-confirmed"]'),
       confirmedLabel: shadow.querySelector('[data-role="confirmed-label"]'),
       confirmedPanel: shadow.querySelector("#studywing-confirmed-exams"),
@@ -4433,7 +4452,6 @@
     ui.dismissLastNotification.addEventListener("click", () => {
       lastNotification = null;
       ui.lastNotification.dataset.expanded = "false";
-      writeSetting("studywingLastNotification", null);
       renderLastNotification();
     });
     const menuTabs = [
@@ -4464,6 +4482,7 @@
         selectMenuTab(availableTabs[nextIndex].dataset.tab, { focus: true });
       });
     }
+    ui.commissionYear.addEventListener("change", renderCommissionExams);
     ui.confirmedToggle.addEventListener("click", () => {
       const expanded =
         ui.confirmedToggle.getAttribute("aria-expanded") !== "true";
@@ -4476,16 +4495,11 @@
       const status = shadow.querySelector('[data-role="clear-commission-status"]');
       button.disabled = true;
       status.textContent = t`Cancellazione in corso…`;
-      await runtimeMessage({ type: "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS" });
-      chrome.storage.local.remove([
-        "commissionExams", "commissionExamsCapturedAt", "commissionExamsCapturedAtByPlatform",
-        "commissionExamSnapshots", "commissionExamTrackingInitialized", "commissionExamTrackingInitializedByPlatform",
-        "commissionUnseenExamIds", "commissionCheckLease", "commissionCheckLeases",
-      ], () => {
-        status.textContent = chrome.runtime.lastError ? t`Non è stato possibile cancellare i dati. Riprova.`
-          : t`Dati e cache temporanea degli esami cancellati.`;
-        button.disabled = false;
-      });
+      const result = await runtimeMessage({ type: "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS" });
+      status.textContent = result?.accepted === true ? t`Dati e cache temporanea degli esami cancellati.`
+        : t`Non è stato possibile cancellare i dati. Riprova.`;
+      button.disabled = false;
+      refreshCommissionObservation();
     });
     ui.commissionEnabled.addEventListener("change", () => {
       writeSetting("commissionCheckEnabled", ui.commissionEnabled.checked);
@@ -4832,16 +4846,28 @@
       if (result?.accepted === true) queueProgressOverlayExp(result.awardedExp);
       return;
     }
+    if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") {
+      lastNotification = null;
+      observedThresholds.clear();
+      silentlyAcknowledgedThresholds.clear();
+      commissionObservation = {};
+      commissionRefresh++;
+      courseProgressStatus = null;
+      renderLastNotification();
+      renderCommissionExams();
+      renderCourseProgress();
+      return;
+    }
     if (event.data.type === "STUDYWING_NOTIFICATION_UPDATED") {
       const notification = event.data.notification || null;
-      const message = String(notification?.message || "").trim();
+      const message = typeof notification?.message === "string" ? notification.message.slice(0, 1200).trim() : "";
       if (!message) return;
       lastNotification = {
         message,
         level: ["success", "warning", "error"].includes(notification.level)
           ? notification.level
           : "info",
-        createdAt: Number(notification.createdAt) || Date.now(),
+        createdAt: Date.now(),
       };
       renderLastNotification();
       return;
@@ -4959,21 +4985,8 @@
       renderSettings();
       renderCourseProgress();
     }
-    if (changes.pegasoActiveOperation) {
-      renderOperation();
-      actionAnimations.operationChanged(changes.pegasoActiveOperation);
-    }
-    if (changes.studywingLastNotification) {
-      lastNotification = settings.studywingLastNotification || null;
-      renderLastNotification();
-    }
-    if (
-      changes.commissionCheckEnabled ||
-      changes.commissionExams ||
-      changes.commissionUnseenExamIds ||
-      changes.commissionExamsCapturedAt
-    )
-      renderCommissionExams();
+    if (changes.pegasoOperationChanged) refreshOperation();
+    if (changes.commissionCheckEnabled || changes.commissionObservationChanged) refreshCommissionObservation();
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -5020,8 +5033,8 @@
 
   chrome.storage.local.get(defaults, async (result) => {
     settings = { ...defaults, ...result };
+    refreshOperation();
     await refreshLanguage?.();
-    lastNotification = settings.studywingLastNotification || null;
     applyVisibility();
     renderCourseProgress();
     requestCourseProgressStatus();
