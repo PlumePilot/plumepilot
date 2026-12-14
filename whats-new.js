@@ -12,7 +12,7 @@
       },
       {
         "title": "Plume in veste natalizia",
-        "text": "Plume indossa il cappello di Babbo Natale e un piccolo albero decora entrambi i menu. Le tue ricompense e preferenze Gaming restano intatte."
+        "text": "Plume indossa il cappello di Babbo Natale. Un piccolo albero e nuovi addobbi nelle schede decorano entrambi i menu. Le tue ricompense e preferenze Gaming restano intatte."
       },
       {
         "title": "Una Pausa? tra la neve",
@@ -25,6 +25,18 @@
       {
         "title": "Animazioni Gaming più fluide",
         "text": "Le animazioni delle mascotte Gaming non ripartono più a ogni aggiornamento del progresso delle operazioni."
+      },
+      {
+        "title": "Esiti degli esami più organizzati",
+        "text": "Consulta gli esiti suddivisi in gruppi espandibili e filtrali per anno."
+      },
+      {
+        "title": "Esportazioni migliorate",
+        "text": "Migliorate l'affidabilità delle esportazioni e la gestione delle operazioni in corso. Un messaggio informativo spiega perché un'azione è temporaneamente non disponibile."
+      },
+      {
+        "title": "Sicurezza rafforzata",
+        "text": "Introdotti diversi miglioramenti per rafforzare la sicurezza dell'estensione."
       }
     ]
   };
