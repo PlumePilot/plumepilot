@@ -646,24 +646,27 @@ async function checkChristmasPolish() {
             return nodes.map(node => {
               const style = getComputedStyle(node, '::before');
               const tab = node.getBoundingClientRect();
+              const scale = new DOMMatrixReadOnly(style.transform);
               const rect = box(tab.left + parseFloat(style.left), tab.top + parseFloat(style.top),
-                parseFloat(style.width), parseFloat(style.height));
+                parseFloat(style.width) * scale.a, parseFloat(style.height) * scale.d);
               const badge = node.querySelector('.tab-badge, .menu-tab-badge');
               const range = document.createRange();
               range.selectNodeContents(node.firstElementChild || node);
               return {
                 kind: node.dataset.christmasOrnament,
+                width: rect.right - rect.left, height: rect.bottom - rect.top,
                 clear: style.clipPath !== 'none' && rect.right <= tab.right && rect.bottom <= tab.bottom &&
                   !overlaps(rect, range.getBoundingClientRect()) && (!badge || !overlaps(rect, badge.getBoundingClientRect())),
               };
             });
           });
-          assert.deepEqual(placements, ['baubles', 'gift', 'star'].map(kind => ({ kind, clear: true })),
+          const pixels = { small: 10, medium: 12, large: 16 }[size];
+          assert.deepEqual(placements, ['baubles', 'gift', 'star'].map(kind => {
+            const length = page === floating && size === 'small' && kind === 'star' ? 9 : pixels;
+            return { kind, width: length, height: length, clear: true };
+          }),
             `${tablist} ${size} ${appearance} ${language}`);
-          if ((size === 'small' && appearance === 'light' && language === 'it') ||
-              (size === 'large' && appearance === 'dark' && language === 'en')) {
-            await tabs.screenshot({ path: `${output}/tabs-${page === popup ? 'main' : 'floating'}-${appearance}-${size}-${language}.png` });
-          }
+          await tabs.screenshot({ path: `${output}/tabs-${page === popup ? 'main' : 'floating'}-${appearance}-${size}-${language}.png` });
         }
         if (size !== 'medium' || appearance !== 'light') continue;
         const operation = { id: 'fixture', kind: 'materials', phase: 'collecting', sourceTabId: 1 };

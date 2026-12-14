@@ -422,11 +422,13 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
 :host([data-extension-theme="christmas"]) [data-christmas-ornament]::before {
   content: "";
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-start: 3px;
+  inset-block-start: 1px;
+  inset-inline-start: 2px;
   width: 8px;
   height: 8px;
   background: var(--christmas-tab-ornament);
+  transform: scale(var(--christmas-tab-scale, 1.5));
+  transform-origin: top left;
   clip-path: var(--christmas-tab-shape);
   pointer-events: none;
 }
@@ -449,11 +451,18 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
   --christmas-tab-ornament: linear-gradient(#ffc764 50%, #d68c28 50%);
 }
 
-:root[data-extension-theme="christmas"][data-menu-size="small"] [data-christmas-ornament="star"]::before,
-:host([data-extension-theme="christmas"][data-menu-size="small"]) [data-christmas-ornament="star"]::before {
-  width: 6px;
-  height: 6px;
+/* The floating tabs have narrower side gutters, especially beside the badge. */
+:host([data-extension-theme="christmas"]) [data-christmas-ornament]::before {
+  inset-block-start: 0;
+  inset-inline-start: 0;
 }
+
+:host([data-extension-theme="christmas"][data-menu-size="small"]) [data-christmas-ornament="star"] {
+  --christmas-tab-scale: 1.125;
+}
+
+html[data-menu-size="small"], :host([data-menu-size="small"]) { --christmas-tab-scale: 1.25; }
+html[data-menu-size="large"], :host([data-menu-size="large"]) { --christmas-tab-scale: 2; }
 
 :root[data-extension-theme="christmas"] :is(.tab-badge, .course-progress-threshold-marker),
 :host([data-extension-theme="christmas"]) :is(.menu-tab-badge, .notification-badge, .course-progress-threshold-marker) {
