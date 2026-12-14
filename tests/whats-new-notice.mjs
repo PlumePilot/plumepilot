@@ -43,13 +43,16 @@ assert.equal(new Set(release.items.map(({ title }) => title)).size, release.item
 if (manifest.version === "2.37.0") {
   assert.match(release.title, /Christmas Edition/);
   assert.equal(release.summary, "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.");
-  assert.equal(release.items.length, 5);
+  assert.equal(release.items.length, 8);
   for (const title of [
     "Un nuovo tema natalizio",
     "Plume in veste natalizia",
     "Una Pausa? tra la neve",
     "Un nuovo suono: Campanelli",
     "Animazioni Gaming più fluide",
+    "Esiti degli esami più organizzati",
+    "Esportazioni migliorate",
+    "Sicurezza rafforzata",
   ]) {
     assert.ok(release.items.some(item => item.title === title), `Missing release card: ${title}`);
   }
@@ -60,7 +63,7 @@ const renderSource = popup.slice(
   popup.indexOf("  function renderWhatsNewContent()"),
   popup.indexOf("  function markWhatsNewSeen()"),
 );
-const element = () => ({ textContent: "", append() {} });
+const element = () => ({ textContent: "", append(...children) { this.children = children; } });
 const fields = {
   whatsNewBannerTitle: element(), whatsNewBannerSummary: element(),
   whatsNewDialogTitle: element(), whatsNewDialogVersion: element(), whatsNewDialogSummary: element(),
@@ -83,6 +86,11 @@ for (const locale of ["it", "en"]) {
   assert.equal(fields.whatsNewBannerSummary.textContent, fields.whatsNewDialogSummary.textContent);
   assert.equal(fields.whatsNewDialogTitle.textContent, language.text(release.title));
   assert.equal(fields.whatsNewItems.items.length, release.items.length);
+  assert.equal(fields.whatsNewBannerSummary.textContent, language.text(release.summary));
+  release.items.forEach((item, i) => {
+    assert.equal(fields.whatsNewItems.items[i].children[0].textContent, language.text(item.title));
+    assert.equal(fields.whatsNewItems.items[i].children[1].textContent, language.text(item.text));
+  });
 }
 const floating = read("floating-menu.js");
 const floatingScripts = manifest.content_scripts.find(({ js }) => js.includes("floating-menu.js")).js;

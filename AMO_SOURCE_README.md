@@ -52,7 +52,7 @@ The ZIP writer uses a fixed timestamp, stable file ordering, DEFLATE level 9, an
 
 ## Novità
 
-Chrome, Edge, and Firefox package the same `whats-new.js` definition. The update banner and the Preferences dialog read its version and summary. The Italian and English text describes the Christmas theme, winter scenery and decorative effects in Pausa?, the Sleigh bells notification sound, and smoother Gaming animations.
+Chrome, Edge, and Firefox package the same `whats-new.js` definition. The update banner and the Preferences dialog read its version and summary. The Italian and English text describes the Christmas theme and tab ornaments, winter scenery and decorative effects in Pausa?, the Sleigh bells notification sound, smoother Gaming animations, reorganized exam results with a year filter, export improvements and strengthened extension security. The floating menu also reads the shared release definition.
 
 ## Firefox audio compatibility
 
