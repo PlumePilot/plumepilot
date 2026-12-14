@@ -1,6 +1,6 @@
-# PlumePilot 2.36.0 — AMO source submission
+# PlumePilot 2.37.0 — AMO source submission
 
-This archive is provided privately to Mozilla Add-ons reviewers. PlumePilot's first-party JavaScript is shipped as readable source: it is not transpiled, bundled, minified, or obfuscated. The release process selects runtime files, creates the browser-specific manifest, applies the documented Firefox-only review-safety transformations below, and writes deterministic ZIP archives.
+This archive is provided privately to Mozilla Add-ons reviewers. PlumePilot ships readable first-party JavaScript. The release build selects runtime files, creates the browser-specific manifest, configures the Firefox audio fallback described below, and writes deterministic ZIP archives.
 
 ## Build environment
 
@@ -23,7 +23,7 @@ node scripts/build-release.mjs
 The Firefox package is generated at:
 
 ```text
-release/plumepilot-v2.36.0-firefox.zip
+release/plumepilot-v2.37.0-firefox.zip
 ```
 
 The output directory must not already contain ZIP files or `SHA256SUMS.txt`. To use another empty directory:
@@ -52,24 +52,17 @@ The ZIP writer uses a fixed timestamp, stable file ordering, DEFLATE level 9, an
 
 ## Novità
 
-Chrome, Edge, and Firefox package the same `whats-new.js` definition. The update banner and the Preferences dialog read its version and summary. The Italian and English text describes the language setting, export tools, offline quizzes, Pausa?, navigation fixes, and audio fallback.
+Chrome, Edge, and Firefox package the same `whats-new.js` definition. The update banner and the Preferences dialog read its version and summary. The Italian and English text describes the Christmas theme and tab ornaments, winter scenery and decorative effects in Pausa?, the Sleigh bells notification sound, smoother Gaming animations, reorganized exam results with a year filter, export improvements and strengthened extension security. The floating menu also reads the shared release definition.
 
-## Firefox-only review-safety transformations
+## Firefox audio compatibility
 
-`scripts/build-release.mjs` performs exact-match, fail-closed transformations while writing the Firefox ZIP. Chrome and Edge keep the official distributions unchanged. The Firefox package:
+`scripts/build-release.mjs` makes a single exact-match change to first-party `background.js` for Firefox. It selects the existing tab-based audio fallback because Firefox lacks the Chromium offscreen API. The build fails if the expected source fragment is missing or ambiguous.
 
-- replaces the unsupported Chromium offscreen-audio path with the existing tab-based fallback;
-- rejects JSZip's legacy string form of `setImmediate` callbacks (PlumePilot only passes functions);
-- replaces two unused legacy fontkit fallbacks that construct or expose executable code;
-- removes pdf-lib's dangling source-map marker because the map is not part of the runtime distribution used by PlumePilot;
-- forces PDF.js to use its interpreter instead of its optional PostScript compiler;
-- disables PDF.js fallback loaders for resources that PlumePilot does not bundle, while retaining the normal module-worker and WebAssembly paths.
-
-Every replacement requires exactly one known upstream code fragment. The build fails if an upstream file changes, preventing an incomplete or accidental patch. `scripts/validate-release.mjs` then scans the entire Firefox archive for the rejected constructs and mirrors AMO's unknown/minified-code heuristic for JavaScript files.
+The Firefox validator checks the complete archive. For JSZip 3.10.1 and Fontkit 1.1.1, it recognises one legacy constructor site each only after verifying the exact vendor path and file digest. JSZip's scheduler uses a function callback. Fontkit selects native `Function.prototype.bind` in supported Firefox versions. The application does not invoke Fontkit's eval reference. Firefox's Manifest V3 CSP remains in effect. The validator scans all other sites and both complete files for the other restricted constructs.
 
 ## Third-party libraries
 
-The readable distribution files in the source archive and in the Chrome/Edge packages are unmodified copies from official releases. The Firefox runtime copies contain only the deterministic review-safety transformations documented above. `THIRD_PARTY_NOTICES.md` provides, for every component:
+JSZip 3.10.1, Fontkit 1.1.1, pdf-lib 1.17.1 and PDF.js 6.5.438 are packaged as unchanged files from official releases. The Firefox package and this source archive include pdf-lib's official source map with readable source content. All four archives contain the same PDF.js API, worker and decoder files. `THIRD_PARTY_NOTICES.md` provides, for every component:
 
 - name and exact version;
 - exact file path inside the official npm archive;
@@ -77,9 +70,15 @@ The readable distribution files in the source archive and in the Chrome/Edge pac
 - license and local license file;
 - SHA-256 of the bundled file.
 
-Before this submission, every source vendor file was compared byte for byte with the corresponding official release. No dependency or executable code is downloaded at extension runtime.
+### PDF.js 6.5.438 reviewer notes
 
-Before submission, run `web-ext lint` on the generated Firefox 2.36.0 package and review its actual errors and warnings. Document any warnings for reviewers when relevant; a zero-warning result is not required for AMO approval. Local lint is separate from AMO's own automated and manual review.
+The EPUB builder uses the official PDF.js API and worker through its own packaged module worker. The application passes the worker port and a copy of the input bytes. A worker startup failure stops conversion. The application disables PDF.js renderer workers, XFA and Wasm compilation. Its decoder directory is a fixed extension URL. Only the two packaged JS decoder filenames are usable through the upstream decoder selection. A local catalog limits font and CMap reads. There is no runtime download of executable code.
+
+The Firefox validator scans both modules. It recognizes the two audited dynamic-import constructs only at their exact path, version and SHA-256. The fake-worker import is outside the configured explicit-port path. The decoder import resolves to the fixed packaged directory. The minification heuristic recognizes the two official generated decoder files by exact path and SHA-256. Other checks still apply to all four files.
+
+Verify the official artifacts and corresponding readable source references in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#pdfjs-65438). The official release ZIP and npm tarball have pinned hashes. The npm provenance check verifies the distribution against the Mozilla release commit. The referenced decoder build recipes identify readable component sources and patches. The exact upstream toolchain revisions used for those released decoder bytes have not been independently established. The offline archive build copies the original files and reproduces the extension packages byte for byte. It does not rebuild the upstream decoders. Store acceptance is subject to reviewer verification.
+
+Before submission, run `web-ext lint` on the generated Firefox 2.37.0 package and review its actual errors and warnings. Document any warnings for reviewers when relevant; a zero-warning result is not required for AMO approval. Local lint is separate from AMO's own automated and manual review.
 
 ## EPUB math font
 
@@ -98,4 +97,4 @@ The preparation script verifies the upstream checksum before subsetting and writ
 
 ## Runtime/source separation
 
-Development documentation, tests, build scripts, repository metadata, the 512×512 source icon, and non-runtime vendor documentation are excluded from browser packages. The source archive retains the code, tests, build scripts, source icon, licenses, vendor metadata, and this README required for review; public website and internal store-workflow documents under `docs/` are omitted. The exact exclusions are defined in `scripts/build-release.mjs`.
+Browser packages contain the selected runtime, required assets and notices. This source archive additionally includes the build and validation scripts, source icon, vendor metadata and this README. Development tests and synthetic fixtures remain in the development repository. The exact exclusions are in `scripts/build-release.mjs`.

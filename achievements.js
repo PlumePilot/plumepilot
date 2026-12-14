@@ -42,9 +42,10 @@
 
   function normalizeCosmetics(value, stateValue) {
     const state = normalizeState(stateValue);
-    const unlocked = new Set(state.unlockedCosmeticIds);
-    const barStyle = unlocked.has(`bar:${value?.barStyle}`) ? value.barStyle : "arcane";
-    const launcherStyle = unlocked.has(`launcher:${value?.launcherStyle}`) ? value.launcherStyle : "arcane";
+    const available = (kind, id) => REWARD_SETS.some((set) =>
+      set.id === id && globalThis.PlumePilotThemes.rewardAvailable(set, kind, state));
+    const barStyle = available("bar", value?.barStyle) ? value.barStyle : "arcane";
+    const launcherStyle = available("launcher", value?.launcherStyle) ? value.launcherStyle : "arcane";
     return { barStyle, launcherStyle };
   }
 

@@ -11,11 +11,13 @@ vm.runInContext(sounds, context);
 
 async function scenario({ creationError = false, messageError = false, offscreenResponse, tabResponse, offscreen = true }) {
   const calls = [];
-  const preferences = { soundNotificationsEnabled: true, notificationVolume: 70 };
+  const preferences = { soundNotificationsEnabled: true, notificationSound: "sleigh-bells", notificationVolume: 70 };
   const chrome = {
     runtime: {
       lastError: null,
       sendMessage(message, callback) {
+        assert.equal(message.sound, "sleigh-bells");
+        assert.equal(message.volume, 70);
         calls.push(message.type);
         this.lastError = messageError ? { message: "Receiving end does not exist" } : null;
         callback(offscreenResponse);
@@ -39,6 +41,8 @@ async function scenario({ creationError = false, messageError = false, offscreen
     sendTabMessage: async (id, message) => {
       assert.equal(id, 7);
       assert.equal(message.type, "STUDYWING_SOUND_PLAY");
+      assert.equal(message.sound, "sleigh-bells");
+      assert.equal(message.volume, 70);
       calls.push("tab");
       return tabResponse;
     },

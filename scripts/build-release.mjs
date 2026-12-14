@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -22,15 +24,10 @@ function replaceExactly(source, search, replacement, label) {
 }
 
 function firefoxReviewSafeSource(relativePath, bytes) {
-  if (!["background.js", "vendor/jszip.js", "vendor/fontkit.umd.js", "vendor/pdf-lib.js", "vendor/pdf.mjs", "vendor/pdf.worker.mjs"].includes(relativePath)) {
-    return bytes;
-  }
-
-  let source = bytes.toString("utf8");
-  if (relativePath === "background.js") {
-    source = replaceExactly(
-      source,
-      `  async function ensureOffscreenAudioDocument() {
+  if (relativePath !== "background.js") return bytes;
+  const source = replaceExactly(
+    bytes.toString("utf8"),
+    `  async function ensureOffscreenAudioDocument() {
     if (!chrome.offscreen?.createDocument) return false;
     if (await chrome.offscreen.hasDocument()) return true;
     if (!offscreenCreation) {
@@ -43,105 +40,11 @@ function firefoxReviewSafeSource(relativePath, bytes) {
     await offscreenCreation;
     return true;
   }`,
-      `  async function ensureOffscreenAudioDocument() {
+    `  async function ensureOffscreenAudioDocument() {
     return false;
   }`,
-      "background offscreen fallback",
-    );
-  } else if (relativePath === "vendor/jszip.js") {
-    source = replaceExactly(
-      source,
-      `      // Callback can either be a function or a string
-      if (typeof callback !== "function") {
-        callback = new Function("" + callback);
-      }`,
-      `      // String callbacks require eval-like execution and are not supported.
-      if (typeof callback !== "function") {
-        throw new TypeError("setImmediate callback must be a function");
-      }`,
-      "JSZip string callback",
-    );
-  } else if (relativePath === "vendor/fontkit.umd.js") {
-    source = replaceExactly(
-      source,
-      `\t  bound = Function('binder', 'return function (' + boundArgs.join(',') + '){ return binder.apply(this,arguments); }')(binder);`,
-      `\t  bound = function bound() { return binder.apply(this, arguments); };`,
-      "fontkit bind fallback",
-    );
-    source = replaceExactly(
-      source,
-      `\t  '%eval%': eval,
-\t  // eslint-disable-line no-eval`,
-      `\t  '%eval%': undefined$1,`,
-      "fontkit eval intrinsic",
-    );
-  } else if (relativePath === "vendor/pdf-lib.js") {
-    source = replaceExactly(
-      source,
-      "\n//# sourceMappingURL=pdf-lib.js.map",
-      "",
-      "pdf-lib absent source map marker",
-    );
-  } else {
-    source = replaceExactly(
-      source,
-      `function isEvalSupported() {
-  try {
-    new Function("");
-    return true;
-  } catch {
-    return false;
-  }
-}`,
-      `function isEvalSupported() {
-  return false;
-}`,
-      `${relativePath} eval feature test`,
-    );
-    if (relativePath === "vendor/pdf.mjs") {
-      source = replaceExactly(
-        source,
-        `      const worker = await import(
-      /*webpackIgnore: true*/
-      /*@vite-ignore*/
-      this.workerSrc);
-      return worker.WorkerMessageHandler;`,
-        `      throw new Error("PDF.js fake-worker loading is disabled in the Firefox package.");`,
-        "PDF.js dynamic fake-worker import",
-      );
-    } else {
-      source = replaceExactly(
-        source,
-        `    const path = \`${'${this.#wasmUrl}'}openjpeg_nowasm_fallback.js\`;
-    let instance = null;
-    try {
-      const mod = await import(
-      /*webpackIgnore: true*/
-      /*@vite-ignore*/
-      path);
-      instance = mod.default();
-    } catch (e) {
-      warn(\`JpxImage#getJsModule: ${'${e}'}\`);
-    }
-    fallbackCallback(instance);`,
-        `    warn("JpxImage#getJsModule: JavaScript fallback is not bundled.");
-    fallbackCallback(null);`,
-        "PDF.js OpenJPEG dynamic fallback import",
-      );
-      source = replaceExactly(
-        source,
-        `    if (factory.isEvalSupported && FeatureTest.isEvalSupported) {
-      const compiled = new PostScriptCompiler().compile(code, domain, range);
-      if (compiled) {
-        return new Function("src", "srcOffset", "dest", "destOffset", compiled);
-      }
-    }
-    info("Unable to compile PS function");`,
-        `    info("PostScript functions use the interpreter in the Firefox package");`,
-        "PDF.js PostScript compiler",
-      );
-    }
-  }
+    "background offscreen fallback",
+  );
   return Buffer.from(source, "utf8");
 }
 
@@ -159,27 +62,50 @@ const excludedFiles = new Set([
   "vendor/fontkit-README.md",
   "icons/icon-512.png",
 ]);
-const excludedDirectories = new Set([".git", "docs", "release", "scripts", "test", "tests"]);
+const runtimeExcludedDirectories = new Set(["scripts"]);
+const sourceExcludedDirectories = new Set(["docs", "release", "node_modules", "security", "test", "tests"]);
+const sourceExcludedFiles = new Set([
+  "AGENTS.md",
+  "INSIDE_PLUMEPILOT.md",
+  "scripts/build-inside-plumepilot.mjs",
+  "scripts/check-development.mjs",
+  "scripts/codex-setup.sh",
+]);
+const sourceMetadata = new Set([".gitattributes", ".gitignore"]);
 
-async function collectFiles(directory = root, relativeDirectory = "") {
+// Reviewers can rebuild from the exported source archive without Git.
+const trackedFiles = existsSync(path.join(root, ".git"))
+  ? new Set(execFileSync("git", ["ls-files", "--cached", "-z"], { cwd: root, encoding: "utf8" }).split("\0"))
+  : null;
+const trackedDirectories = new Set();
+for (const file of trackedFiles ?? []) {
+  for (let directory = path.posix.dirname(file); directory !== "."; directory = path.posix.dirname(directory)) {
+    trackedDirectories.add(directory);
+  }
+}
+
+async function collectSourceSubmissionFiles(directory = root, relativeDirectory = "") {
   const files = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith(".") || (entry.isDirectory() && excludedDirectories.has(entry.name))) continue;
     const relativePath = path.posix.join(relativeDirectory, entry.name);
     const absolutePath = path.join(directory, entry.name);
+    if (entry.name.startsWith(".") && !sourceMetadata.has(relativePath)) continue;
     if (entry.isDirectory()) {
-      if (absolutePath === outputDirectory) continue;
-      files.push(...await collectFiles(absolutePath, relativePath));
+      if (absolutePath === outputDirectory || sourceExcludedDirectories.has(entry.name)) continue;
+      if (trackedFiles && !trackedDirectories.has(relativePath)) continue;
+      files.push(...await collectSourceSubmissionFiles(absolutePath, relativePath));
+    } else if (entry.isFile() && (!trackedFiles || trackedFiles.has(relativePath))) {
+      if (sourceExcludedFiles.has(relativePath) || entry.name === "SHA256SUMS.txt" || /\.(?:log|zip)$/i.test(entry.name)) continue;
+      files.push(relativePath);
     }
-    else if (!excludedFiles.has(relativePath)) files.push(relativePath);
   }
-  return files.sort();
+  return files;
 }
 
 function manifestFor(baseManifest, browser) {
   const manifest = structuredClone(baseManifest);
   if (browser === "firefox") {
-    manifest.background = { scripts: ["achievements.js", "commission-state.js", "sound-settings.js", "whats-new.js", "background.js"] };
+    manifest.background = { scripts: ["theme-catalogue.js", "achievements.js", "commission-state.js", "sound-settings.js", "whats-new.js", "background.js"] };
     manifest.permissions = (manifest.permissions || []).filter((permission) => permission !== "offscreen");
     manifest.browser_specific_settings = {
       gecko_android: {
@@ -207,27 +133,6 @@ function manifestFor(baseManifest, browser) {
   return manifest;
 }
 
-async function collectSourceSubmissionFiles(directory = root, relativeDirectory = "") {
-  const files = [];
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name === ".git") continue;
-    const relativePath = path.posix.join(relativeDirectory, entry.name);
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (
-        entry.name === ".github" ||
-        entry.name === "docs" ||
-        entry.name === "release" ||
-        absolutePath === outputDirectory
-      ) continue;
-      files.push(...await collectSourceSubmissionFiles(absolutePath, relativePath));
-    } else if (!["INSIDE_PLUMEPILOT.md", "scripts/build-inside-plumepilot.mjs"].includes(relativePath)) {
-      files.push(relativePath);
-    }
-  }
-  return files.sort();
-}
-
 function validateManifest(manifest, browser) {
   if (manifest.manifest_version !== 3) throw new Error(`${browser}: Manifest V3 richiesto.`);
   if (!/^\d+(?:\.\d+){0,3}$/.test(manifest.version)) throw new Error(`${browser}: versione non valida.`);
@@ -238,7 +143,7 @@ function validateManifest(manifest, browser) {
   }
   if (browser === "firefox") {
     if (manifest.background?.service_worker) throw new Error("Firefox: service_worker inatteso.");
-    const expectedBackgroundScripts = ["achievements.js", "commission-state.js", "sound-settings.js", "whats-new.js", "background.js"];
+    const expectedBackgroundScripts = ["theme-catalogue.js", "achievements.js", "commission-state.js", "sound-settings.js", "whats-new.js", "background.js"];
     if (JSON.stringify(manifest.background?.scripts) !== JSON.stringify(expectedBackgroundScripts)) {
       throw new Error("Firefox: dipendenze background incomplete o fuori ordine (commission-state.js richiesto).");
     }
@@ -257,9 +162,16 @@ function validateManifest(manifest, browser) {
   }
 }
 
-const baseManifest = JSON.parse(await readFile(path.join(root, "manifest.json"), "utf8"));
-const sourceFiles = await collectFiles();
-const sourceSubmissionFiles = await collectSourceSubmissionFiles();
+const sourceSubmissionFiles = (await collectSourceSubmissionFiles()).sort();
+const readRequiredInput = (file) => {
+  if (!sourceSubmissionFiles.includes(file)) throw new Error(`File sorgente richiesto non incluso: ${file}.`);
+  return readFile(path.join(root, file));
+};
+const baseManifest = JSON.parse(await readRequiredInput("manifest.json"));
+const sourceFiles = sourceSubmissionFiles.filter((file) =>
+  !excludedFiles.has(file) && !sourceMetadata.has(file) &&
+  !file.split("/").slice(0, -1).some((directory) => runtimeExcludedDirectories.has(directory)),
+);
 await mkdir(outputDirectory, { recursive: true });
 const existingReleaseArtifacts = (await readdir(outputDirectory))
   .filter((name) => name.endsWith(".zip") || name === "SHA256SUMS.txt");
@@ -280,6 +192,7 @@ for (const browser of browsers) {
     createFolders: false,
   });
   for (const relativePath of sourceFiles) {
+    if (relativePath === "vendor/pdf-lib.js.map" && browser !== "firefox") continue;
     const sourceBytes = await readFile(path.join(root, relativePath));
     zip.file(relativePath, browser === "firefox"
       ? firefoxReviewSafeSource(relativePath, sourceBytes)
@@ -291,10 +204,10 @@ for (const browser of browsers) {
   }
   if (browser === "edge") {
     for (const locale of edgeLocales) {
-      const localePath = path.join("scripts", "edge-locales", locale, "messages.json");
+      const localePath = `scripts/edge-locales/${locale}/messages.json`;
       zip.file(
         `_locales/${locale}/messages.json`,
-        await readFile(path.join(root, localePath)),
+        await readRequiredInput(localePath),
         { binary: true, date: fixedZipDate, createFolders: false },
       );
     }

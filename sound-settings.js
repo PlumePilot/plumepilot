@@ -6,6 +6,7 @@
     trumpets: { label: "Trombe", path: "assets/audio/trumpets.mp3" },
     guitar: { label: "Chitarra", path: "assets/audio/guitar.mp3" },
     violin: { label: "Violino", path: "assets/audio/violin.mp3" },
+    "sleigh-bells": { label: "Campanelli", path: "assets/audio/sleigh-bells.mp3" },
   });
   const DEFAULTS = Object.freeze({ soundNotificationsEnabled: false, notificationSound: "chirp", notificationVolume: 70 });
 

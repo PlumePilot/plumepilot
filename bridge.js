@@ -58,10 +58,11 @@
   let commissionCheckEnabled = false;
   let chapterLimitStatus = null;
   let courseProgressStatus = null;
-  let commissionProcessing = false;
-  let queuedCommissionPayload = null;
   let commissionCheckTimer = null;
   let currentCommissionLeaseId = null;
+  let commissionGeneration = crypto.randomUUID?.();
+  let academicGeneration = crypto.randomUUID?.();
+  let commissionClaimInFlight = false;
   let notificationAudio = null;
   const soundApi = globalThis.PlumePilotSounds;
 
@@ -88,10 +89,21 @@
   const COMMISSION_CLEAR_MEMORY = "STUDYWING_COMMISSION_EXAMS_CLEAR_MEMORY";
   const COMMISSION_CHECK_INTERVAL_MS = 10 * 60 * 1000;
   const COMMISSION_RETRY_MS = 60 * 1000;
-  const pageLoadedAt = Date.now();
+  const documentToken = location.protocol === "https:" ? crypto.randomUUID() : null;
+  globalThis[BRIDGE_INSTANCE_KEY].operationDocument = documentToken;
+  const operationMessage = (message, callback = () => { void chrome.runtime.lastError; }) =>
+    chrome.runtime.sendMessage({ ...message, documentToken }, callback);
+  function postAchievementNotice(result) {
+    if (chrome.runtime.lastError || !result?.accepted || !result.achievement) return;
+    const { achievement: { id, title }, awardedExp, newUnlockIds, levelUp, level } = result;
+    window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: {
+      accepted: true, achievement: { id, title }, awardedExp, newUnlockIds, levelUp, level,
+    } }, "*");
+  }
   const extensionVersion = chrome.runtime.getManifest().version;
   const requestedExportOperationIds = new Set();
   const terminalExportOperationIds = new Set();
+  const exportHandoffs = new Set();
 
   function exportOperationId(value) {
     return typeof value === "string" ? value.trim() : "";
@@ -124,26 +136,24 @@
     scheduleCommissionCheck(Math.max(0, remaining) + 250);
   }
 
-  function releaseCommissionLease(success = false, capturedAt = null) {
+  function releaseCommissionLease() {
     const leaseId = currentCommissionLeaseId;
     currentCommissionLeaseId = null;
     if (leaseId) {
-      chrome.runtime.sendMessage({
+      operationMessage({
         type: "PEGASO_COMMISSION_CHECK_RELEASE",
         platformId: PLATFORM_ID,
         leaseId,
       }, () => void chrome.runtime.lastError);
     }
-    if (!commissionCheckEnabled) return;
-    if (success) scheduleCommissionCheckFromCapture(capturedAt || Date.now());
-    else scheduleCommissionCheck(COMMISSION_RETRY_MS);
+    scheduleCommissionCheck(COMMISSION_RETRY_MS);
   }
 
   function cancelCommissionCheck() {
     clearTimeout(commissionCheckTimer);
     commissionCheckTimer = null;
     window.postMessage({ type: COMMISSION_CANCEL }, "*");
-    releaseCommissionLease(false);
+    releaseCommissionLease();
     clearTimeout(commissionCheckTimer);
     commissionCheckTimer = null;
   }
@@ -154,9 +164,17 @@
 
   function runCommissionCheck() {
     commissionCheckTimer = null;
-    if (!commissionCheckEnabled || !pageIsVisible()) return;
-    chrome.runtime.sendMessage({ type: "PEGASO_COMMISSION_CHECK_CLAIM", platformId: PLATFORM_ID }, (response) => {
-      if (chrome.runtime.lastError || !commissionCheckEnabled) {
+    if (!commissionCheckEnabled || !pageIsVisible() || commissionClaimInFlight) return;
+    const generation = commissionGeneration;
+    commissionClaimInFlight = true;
+    operationMessage({ type: "PEGASO_COMMISSION_CHECK_CLAIM", platformId: PLATFORM_ID }, (response) => {
+      const failed = chrome.runtime.lastError;
+      commissionClaimInFlight = false;
+      if (generation !== commissionGeneration || !commissionCheckEnabled || !pageIsVisible()) {
+        scheduleCommissionCheck();
+        return;
+      }
+      if (failed) {
         scheduleCommissionCheck(COMMISSION_RETRY_MS);
         return;
       }
@@ -185,86 +203,49 @@
     return match ? `${match[1]}:${PLATFORM_ID}:${match[2]}` : eventId;
   }
 
-  function safeNumber(value) {
-    if (value === null || value === undefined || value === "") return null;
-    return Number.isFinite(Number(value)) ? Number(value) : null;
-  }
-
-  function safeRejectMotivation(value) {
-    const motivation = value && typeof value === "object"
-      ? value.motivation
-      : value;
-    return safeText(motivation);
-  }
-
-  function normalizeCommissionExam(exam) {
-    if (!exam || typeof exam !== "object") return null;
-    const examId = safeNumber(exam.exam_id);
-    if (examId === null) return null;
-    return {
-      exam_id: examId,
-      course_code: safeText(exam.course_code, 80),
-      title_exam: safeText(exam.title_exam, 300),
-      title_module: safeText(exam.title_module, 300),
-      date_exam: safeText(exam.date_exam, 80),
-      vote: safeNumber(exam.vote),
-      status: safeNumber(exam.status),
-      commission: safeText(exam.commission, 300),
-      reject_motivation: safeRejectMotivation(exam.reject_motivation),
-      result: safeText(exam.result, 120),
-    };
+  function invalidateCommissionObservation() {
+    commissionGeneration = crypto.randomUUID?.();
+    cancelCommissionCheck();
+    operationMessage({ type: "PEGASO_COMMISSION_OBSERVATION_REVOKE" });
   }
 
   function processCommissionPayload(payload) {
-    if (
-      !commissionCheckEnabled ||
-      payload?.platformId !== PLATFORM_ID ||
-      !Array.isArray(payload?.exams)
-    ) return;
-    if (commissionProcessing) {
-      queuedCommissionPayload = payload;
+    const leaseId = currentCommissionLeaseId;
+    if (!commissionCheckEnabled || !pageIsVisible() || !leaseId ||
+        payload?.requestId !== leaseId || payload.platformId !== PLATFORM_ID) return;
+    if (payload.error) {
+      releaseCommissionLease();
       return;
     }
-
-    commissionProcessing = true;
-    const platformExams = payload.exams
-      .slice(0, 200)
-      .map(normalizeCommissionExam)
-      .filter(Boolean);
-    chrome.runtime.sendMessage({
-      type: "PEGASO_COMMISSION_PAYLOAD_STORE",
-      platformId: PLATFORM_ID,
-      exams: platformExams,
-      capturedAt: Number(payload.capturedAt) || Date.now(),
-    }, (result) => {
-        const storageFailed = Boolean(chrome.runtime.lastError) || result?.accepted !== true;
-        if (storageFailed) {
-          console.warn(
-            "[PlumePilot Commissione] Salvataggio non riuscito:",
-            chrome.runtime.lastError?.message || result?.reason || "errore sconosciuto",
-          );
-        } else if (result.soundEventId) {
-          chrome.runtime.sendMessage({
-            type: "STUDYWING_SOUND_EVENT",
-            eventId: result.soundEventId,
-          }, (soundResult) => {
-            const playbackError = chrome.runtime.lastError;
-            if (playbackError || (soundResult?.accepted !== true &&
-                !["disabled", "duplicate"].includes(soundResult?.reason))) {
-              console.warn("[PlumePilot] Exam sound alert was not played:", playbackError?.message || soundResult?.reason || "no-response");
-            }
-            if (!playbackError && soundResult?.achievement?.accepted) {
-              window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: soundResult.achievement }, "*");
-            }
-          });
-        }
-        releaseCommissionLease(!storageFailed, result?.capturedAt);
-        commissionProcessing = false;
-        if (queuedCommissionPayload) {
-          const queued = queuedCommissionPayload;
-          queuedCommissionPayload = null;
-          processCommissionPayload(queued);
-        }
+    if (!Array.isArray(payload.exams) || payload.exams.length > 200) return;
+    // The background validates the projection again. Correlation is a freshness
+    // check and conveys no provider authority for a page message.
+    const exams = [];
+    for (const exam of payload.exams) {
+      if (!exam || typeof exam !== "object" || !Number.isSafeInteger(exam.exam_id)) return;
+      const number = value => typeof value === "number" && Number.isFinite(value) ? value : null;
+      exams.push({
+        exam_id: exam.exam_id, course_code: safeText(exam.course_code, 80),
+        title_exam: safeText(exam.title_exam, 300), title_module: safeText(exam.title_module, 300),
+        date_exam: safeText(exam.date_exam, 80), vote: number(exam.vote), status: number(exam.status),
+        commission: safeText(exam.commission, 300), reject_motivation: safeText(exam.reject_motivation),
+        result: safeText(exam.result, 120),
+      });
+    }
+    currentCommissionLeaseId = null;
+    const generation = commissionGeneration;
+    operationMessage({ type: "PEGASO_COMMISSION_PAYLOAD_STORE", platformId: PLATFORM_ID, leaseId, exams }, (result) => {
+      const failed = chrome.runtime.lastError;
+      if (generation !== commissionGeneration) return;
+      if (failed || result?.accepted !== true) {
+        scheduleCommissionCheck(COMMISSION_RETRY_MS);
+        return;
+      }
+      scheduleCommissionCheckFromCapture(result.capturedAt);
+      if (result.soundEventId) {
+        chrome.runtime.sendMessage({ type: "STUDYWING_SOUND_EVENT", eventId: result.soundEventId },
+          sound => postAchievementNotice(sound?.achievement));
+      }
     });
   }
   function sendState(
@@ -343,29 +324,42 @@
           result.autoplaySkipCompletedVideos === true,
           result.plumePilotLanguage === "en" ? "en" : "it",
         );
-        commissionCheckEnabled = result.commissionCheckEnabled === true;
-        if (commissionCheckEnabled) scheduleCommissionCheck(0);
-        else cancelCommissionCheck();
+        window.postMessage({ type: "STUDYWING_PROGRESS_OBSERVATION_POLICY",
+          enabled: result.enabled !== false || result.courseProgressOverlayEnabled === true }, "*");
+        if (initialSync) {
+          commissionCheckEnabled = result.commissionCheckEnabled === true;
+          if (commissionCheckEnabled) scheduleCommissionCheck(0);
+        }
       },
     );
   }
   chrome.storage.local.remove("startFromFirstIncomplete");
   readAndSendState(true);
-  chrome.runtime.sendMessage({ type: "PEGASO_SOURCE_PAGE_READY", pageLoadedAt }, (response) => {
-    if (chrome.runtime.lastError) return;
-    if (response?.released) {
-      debugLog(`[PlumePilot] Operazione ${String(response.kind || "").toUpperCase()} interrotta dal ricaricamento. Puoi avviarla nuovamente.`);
-    }
-  });
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (window !== window.top) return;
+    if (message?.type === "PEGASO_OPERATION_DOCUMENT") {
+      if (sender.id === chrome.runtime.id) sendResponse({ token: documentToken, url: location.href, commissionGeneration, academicGeneration });
+      return;
+    }
+    if (["PEGASO_COLLECT_COURSE_MATERIALS", "PEGASO_COLLECT_COURSE_TESTS",
+      "PEGASO_CANCEL_EXPORT_COLLECTION", "PEGASO_INVALIDATE_MATERIAL_CACHE"].includes(message?.type)) {
+      const current = new URL(location.href);
+      current.hash = "";
+      if (sender.id !== chrome.runtime.id || message.documentToken !== documentToken ||
+          message.documentUrl !== current.href || message.academicGeneration !== academicGeneration) {
+        sendResponse({ accepted: false });
+        return;
+      }
+    }
     if (message?.type === "STUDYWING_SOUND_PLAY") {
       playNotificationSound(message.sound, message.volume).then(sendResponse);
       return true;
     }
-    if (message?.type === "PEGASO_CLEAR_COMMISSION_MEMORY") {
+    if (message?.type === "PEGASO_CLEAR_COMMISSION_MEMORY" && sender.id === chrome.runtime.id && !sender.tab) {
+      commissionGeneration = crypto.randomUUID?.();
       cancelCommissionCheck();
       window.postMessage({ type: COMMISSION_CLEAR_MEMORY }, "*");
+      scheduleCommissionCheck(COMMISSION_CHECK_INTERVAL_MS);
       sendResponse({ accepted: true });
       return;
     }
@@ -415,7 +409,7 @@
     }
     if (message?.type === "PEGASO_CANCEL_EXPORT_COLLECTION") {
       const operationId = exportOperationId(message.operationId);
-      if (!operationId || terminalExportOperationIds.has(operationId)) {
+      if (!requestedExportOperationIds.has(operationId) || terminalExportOperationIds.has(operationId)) {
         sendResponse({ accepted: false, reason: "Operazione di raccolta non disponibile." });
         return;
       }
@@ -470,32 +464,24 @@
       sendResponse({ accepted: true });
     }
   });
+  operationMessage({ type: "PEGASO_SOURCE_PAGE_READY" });
+
   window.addEventListener("message", (event) => {
     if (event.source !== window || !event.data) return;
     if (event.data.type === "STUDYWING_SOUND_EVENT") {
       chrome.runtime.sendMessage(
         { type: "STUDYWING_SOUND_EVENT", eventId: platformScopedSoundEventId(event.data.eventId) },
-        (result) => {
-          if (!chrome.runtime.lastError && result?.achievement?.accepted) {
-            window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: result.achievement }, "*");
-          }
-        },
+        (result) => postAchievementNotice(result?.achievement),
       );
       return;
     }
-    if (event.data.type === "STUDYWING_NOTIFICATION_UPDATED") {
-      const source = event.data.notification || null;
-      const message = safeText(source?.message, 1200) || "";
-      if (!message) return;
-      chrome.storage.local.set({
-        studywingLastNotification: {
-          message,
-          level: ["success", "warning", "error"].includes(source?.level)
-            ? source.level
-            : "info",
-          createdAt: Number(source?.createdAt) || Date.now(),
-        },
-      });
+    if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") {
+      academicGeneration = crypto.randomUUID?.();
+      courseProgressStatus = null;
+      invalidateCommissionObservation();
+      operationMessage({ type: "PEGASO_SOURCE_PAGE_READY" });
+      chrome.runtime.sendMessage({ type: "PEGASO_COURSE_PROGRESS_STATUS", status: null }, () => void chrome.runtime.lastError);
+      scheduleCommissionCheck(COMMISSION_RETRY_MS);
       return;
     }
     if (event.data.type === "PEGASO_AUTONEXT_STATE_REQUEST") {
@@ -524,14 +510,15 @@
       const courseCode = typeof source?.courseCode === "string"
         ? source.courseCode.slice(0, 80)
         : "";
-      const percent = Number(source?.percent);
-      courseProgressStatus = courseCode ? {
+      const percent = source?.percent;
+      const currentCourse = location.pathname.match(/\/videolezioni\/([A-Za-z0-9_-]{3,80})(?:\/|$)/i)?.[1];
+      courseProgressStatus = courseCode && courseCode === currentCourse ? {
         platformId: PLATFORM_ID,
         courseCode,
         available: source.available === true && Number.isFinite(percent),
         percent: Number.isFinite(percent) ? Math.max(0, Math.min(100, Math.floor(percent))) : null,
-        chapterCount: Math.max(0, Math.floor(Number(source.chapterCount) || 0)),
-        knownChapters: Math.max(0, Math.floor(Number(source.knownChapters) || 0)),
+        chapterCount: Math.max(0, Math.min(1000, Math.floor(Number(source.chapterCount) || 0))),
+        knownChapters: Math.max(0, Math.min(1000, Math.floor(Number(source.knownChapters) || 0))),
         exact: source.exact === true,
         updatedByStudyWing: source.updatedByStudyWing === true,
         message: safeText(source.message, 160) || "",
@@ -556,50 +543,36 @@
       });
       return;
     }
-    if (event.data.type === "PEGASO_COURSE_MATERIALS_COLLECTED") {
+    if (["PEGASO_COURSE_MATERIALS_COLLECTED", "PEGASO_COURSE_TESTS_COLLECTED"].includes(event.data.type)) {
       const operationId = exportOperationId(event.data.operationId);
-
-      if (!operationId || !event.data.payload) return;
-
-      if (terminalExportOperationIds.has(operationId)) {
-        debugLog("[PlumePilot] Duplicate collected export ignored by bridge:", operationId);
-        return;
-      }
-
-      rememberExportOperation(terminalExportOperationIds, operationId);
-      chrome.runtime.sendMessage({ type: "PEGASO_OPEN_EXPORT_BUILDER", format: event.data.format, operationId, payload: event.data.payload }, (response) => {
-        if (chrome.runtime.lastError) {
-          console.warn("[PlumePilot] Export builder request failed:", chrome.runtime.lastError.message);
-          return;
+      if (!requestedExportOperationIds.has(operationId) ||
+          terminalExportOperationIds.has(operationId) || exportHandoffs.has(operationId)) return;
+      const format = event.data.type === "PEGASO_COURSE_TESTS_COLLECTED" ? "tests" : event.data.format;
+      rememberExportOperation(exportHandoffs, operationId);
+      operationMessage({ type: "PEGASO_OPEN_EXPORT_BUILDER", format, operationId, payload: event.data.payload }, response => {
+        const failed = chrome.runtime.lastError;
+        const outcome = !failed && response?.outcome;
+        if ((!failed && response?.accepted) ||
+            ["invalid-collection", "collection-limit", "builder-unavailable", "collection-cancelled"].includes(outcome)) {
+          exportHandoffs.delete(operationId);
+          rememberExportOperation(terminalExportOperationIds, operationId);
+          if (!failed && response?.accepted) return;
         }
-        if (!response?.accepted) {
-          console.warn("[PlumePilot] Export builder request was not accepted:", operationId);
-        }
-      });
-      return;
-    }
-    if (event.data.type === "PEGASO_COURSE_TESTS_COLLECTED") {
-      const operationId = exportOperationId(event.data.operationId);
-      if (!operationId || !event.data.payload || terminalExportOperationIds.has(operationId)) return;
-      rememberExportOperation(terminalExportOperationIds, operationId);
-      chrome.runtime.sendMessage({
-        type: "PEGASO_OPEN_EXPORT_BUILDER",
-        format: "tests",
-        operationId,
-        payload: event.data.payload,
+        // Keep an unacknowledged handoff fenced. Cancellation may still reach
+        // the collector, but a page failure cannot erase an uncertain handoff.
+        window.postMessage({ type: "PEGASO_EXPORT_HANDOFF_STATUS", operationId,
+          outcome: outcome || "handoff-unverified" }, "*");
       });
       return;
     }
     if (event.data.type === "PEGASO_EXPORT_COLLECTION_STATUS") {
       const operationId = exportOperationId(event.data.operationId);
-      if (!operationId || terminalExportOperationIds.has(operationId)) return;
-      chrome.runtime.sendMessage({ type: "PEGASO_UPDATE_OPERATION", operationId, patch: { message: event.data.message } });
+      if (!requestedExportOperationIds.has(operationId) || terminalExportOperationIds.has(operationId)) return;
+      operationMessage({ type: "PEGASO_UPDATE_OPERATION", operationId, patch: { message: event.data.message } });
       return;
     }
     if (event.data.type === "STUDYWING_ACHIEVEMENT_CLAIM_REQUEST") {
-      chrome.runtime.sendMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId: event.data.achievementId }, (result) => {
-        if (!chrome.runtime.lastError && result?.accepted) window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result }, "*");
-      });
+      chrome.runtime.sendMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId: event.data.achievementId }, postAchievementNotice);
       return;
     }
     if (event.data.type === "STUDYWING_CHAPTER_VIDEOS_CLAIM_REQUEST") {
@@ -608,9 +581,7 @@
         platformId: PLATFORM_ID,
         chapterKey: event.data.chapterKey,
         videos: event.data.videos,
-      }, (result) => {
-        if (!chrome.runtime.lastError && result?.accepted) window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result }, "*");
-      });
+      }, postAchievementNotice);
       return;
     }
     if (event.data.type === "STUDYWING_LESSON_COMPLETION_CANDIDATE_REQUEST") {
@@ -620,11 +591,7 @@
         lessonKey: event.data.lessonKey,
         chapters: event.data.chapters,
         candidate: event.data.candidate === true,
-      }, (result) => {
-        if (!chrome.runtime.lastError && result?.accepted) {
-          window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result }, "*");
-        }
-      });
+      }, postAchievementNotice);
       return;
     }
     if (event.data.type === "STUDYWING_PENDING_LESSONS_REQUEST") {
@@ -645,27 +612,25 @@
     if (event.data.type === "PEGASO_EXPORT_COLLECTION_FAILED") {
       const operationId = exportOperationId(event.data.operationId);
 
-      if (!operationId || terminalExportOperationIds.has(operationId)) {
+      if (!requestedExportOperationIds.has(operationId) || terminalExportOperationIds.has(operationId) || exportHandoffs.has(operationId)) {
         if (operationId) debugLog("[PlumePilot] Duplicate export failure ignored by bridge:", operationId);
         return;
       }
 
       rememberExportOperation(terminalExportOperationIds, operationId);
-      chrome.runtime.sendMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
+      operationMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
       return;
     }
     if (event.data.type === "PEGASO_TURBO_TESTS_STATUS") {
       turboTestsStatus = { running: event.data.status?.running === true, stopping: event.data.status?.stopping === true, outcome: event.data.status?.outcome || null, message: event.data.status?.message || "" };
       turboOperationId = event.data.operationId || turboOperationId;
-      chrome.runtime.sendMessage({
+      operationMessage({
         type: turboTestsStatus.running ? "PEGASO_UPDATE_OPERATION" : "PEGASO_RELEASE_OPERATION",
         operationId: turboOperationId,
         patch: { phase: turboTestsStatus.stopping ? "stopping" : "running", message: turboTestsStatus.message },
       });
       if (!turboTestsStatus.running && turboTestsStatus.outcome === "success") {
-        chrome.runtime.sendMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId: "complete-tests" }, (result) => {
-          if (!chrome.runtime.lastError && result?.accepted) window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result }, "*");
-        });
+        chrome.runtime.sendMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId: "complete-tests" }, postAchievementNotice);
       }
       if (!turboTestsStatus.running) turboOperationId = null;
       return;
@@ -678,7 +643,7 @@
         message: event.data.status?.message || "",
       };
       objectivesOperationId = event.data.operationId || objectivesOperationId;
-      chrome.runtime.sendMessage({
+      operationMessage({
         type: objectivesStatus.running ? "PEGASO_UPDATE_OPERATION" : "PEGASO_RELEASE_OPERATION",
         operationId: objectivesOperationId,
         patch: {
@@ -687,22 +652,12 @@
         },
       });
       if (!objectivesStatus.running && objectivesStatus.outcome === "success") {
-        chrome.runtime.sendMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId: "complete-objectives" }, (result) => {
-          if (!chrome.runtime.lastError && result?.accepted) window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result }, "*");
-        });
+        chrome.runtime.sendMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId: "complete-objectives" }, postAchievementNotice);
       }
       if (!objectivesStatus.running) objectivesOperationId = null;
       return;
     }
-    if (event.data.type === COMMISSION_RESPONSE) {
-      if (event.data.payload?.error) {
-        console.warn("[PlumePilot Commissione] Controllo non riuscito:", event.data.payload.error);
-        const requestId = event.data.payload.requestId;
-        if (!requestId || requestId === currentCommissionLeaseId) releaseCommissionLease(false);
-      } else {
-        processCommissionPayload(event.data.payload);
-      }
-    }
+    if (event.data.type === COMMISSION_RESPONSE) processCommissionPayload(event.data.payload);
   });
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
@@ -726,23 +681,14 @@
     if (changes.commissionCheckEnabled) {
       commissionCheckEnabled = changes.commissionCheckEnabled.newValue === true;
       if (commissionCheckEnabled) scheduleCommissionCheck(0);
-      else cancelCommissionCheck();
-    }
-    if (changes.commissionExamsCapturedAtByPlatform && commissionCheckEnabled) {
-      scheduleCommissionCheckFromCapture(
-        changes.commissionExamsCapturedAtByPlatform.newValue?.[PLATFORM_ID],
-      );
-    }
-    if (changes.commissionCheckLeases && commissionCheckEnabled && pageIsVisible()) {
-      const before = changes.commissionCheckLeases.oldValue?.[PLATFORM_ID];
-      const after = changes.commissionCheckLeases.newValue?.[PLATFORM_ID];
-      if (before && !after) scheduleCommissionCheck(250);
+      else invalidateCommissionObservation();
     }
   });
   document.addEventListener("visibilitychange", () => {
     if (pageIsVisible()) scheduleCommissionCheck(0);
     else cancelCommissionCheck();
   });
+  window.addEventListener("pagehide", invalidateCommissionObservation);
   window.addEventListener("focus", () => {
     if (commissionCheckEnabled && pageIsVisible()) scheduleCommissionCheck(0);
   });

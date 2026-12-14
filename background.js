@@ -1,3 +1,4 @@
+if (!globalThis.PlumePilotThemes && typeof importScripts === "function") importScripts("theme-catalogue.js");
 if (!globalThis.StudyWingAchievements && typeof importScripts === "function") importScripts("achievements.js");
 if (!globalThis.StudyWingCommissionState && typeof importScripts === "function") importScripts("commission-state.js");
 if (!globalThis.PlumePilotSounds && typeof importScripts === "function") importScripts("sound-settings.js");
@@ -9,12 +10,19 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     if (STUDYWING_DEBUG) console.info(...values);
   };
   const OPERATION_KEY = "pegasoActiveOperation";
-  const COMMISSION_LEASE_KEY = "commissionCheckLease";
-  const COMMISSION_LEASES_KEY = "commissionCheckLeases";
-  const COMMISSION_CAPTURE_KEY = "commissionExamsCapturedAt";
-  const COMMISSION_CAPTURES_KEY = "commissionExamsCapturedAtByPlatform";
+  const COMMISSION_HISTORY_DEFAULTS = {
+    commissionExamTrackingInitialized: false,
+    commissionExamTrackingInitializedByPlatform: {},
+    commissionExamSnapshots: {},
+    commissionUnseenExamIds: [],
+    commissionExams: [],
+    commissionExamsCapturedAt: null,
+    commissionExamsCapturedAtByPlatform: {},
+  };
+  const COMMISSION_HISTORY_PREFIX = "commissionHistory:";
+  const LEGACY_COMMISSION_KEYS = [...Object.keys(COMMISSION_HISTORY_DEFAULTS),
+    "commissionCheckLease", "commissionCheckLeases"];
   const SUPPORTED_PLATFORM_IDS = new Set(["pegaso", "mercatorum", "utsr"]);
-  const COURSE_THRESHOLD_NOTIFIED_KEY = "courseProgressThresholdNotified";
   const LESSON_COMPLETION_PENDING_KEY = "studywingPendingLessonCompletions";
   const SOUND_EVENT_MEMORY_KEY = "plumepilotPlayedSoundEvents";
   const SOUND_EVENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -22,17 +30,21 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
   const whatsNewApi = globalThis.PlumePilotWhatsNew;
   const COMMISSION_CHECK_INTERVAL_MS = 10 * 60 * 1000;
   const COMMISSION_LEASE_MS = 45 * 1000;
+  const DOCUMENT_AGE_MS = 3 * 60 * 60 * 1000;
+  const CONSTRUCTION_AGE_MS = 30 * 60 * 1000;
+  const BUILD_LEASE_MS = 120_000;
+  const BUILD_RENEWALS = 89;
   const MAX_OPERATION_AGE_MS = 2 * 60 * 60 * 1000;
   let operationQueue = Promise.resolve();
-  let builderQueue = Promise.resolve();
   let commissionQueue = Promise.resolve();
-  let courseThresholdQueue = Promise.resolve();
   let achievementQueue = Promise.resolve();
   let soundQueue = Promise.resolve();
   let offscreenCreation = null;
 
   chrome.runtime.onInstalled.addListener((details) => {
-    if (details.reason !== "update" || !whatsNewApi) return;
+    if (details.reason !== "update") return;
+    retireLegacyExportStorage().catch(() => {});
+    if (!whatsNewApi) return;
     const currentVersion = chrome.runtime.getManifest().version;
     if (currentVersion !== whatsNewApi.RELEASE.version) return;
     chrome.storage.local.set({ [whatsNewApi.PENDING_KEY]: currentVersion });
@@ -42,31 +54,9 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
   const storageSet = (values) => new Promise((resolve, reject) => chrome.storage.local.set(values, () => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve()));
   const storageRemove = (key) => new Promise((resolve) => chrome.storage.local.remove(key, resolve));
   function serialized(task) { const next = operationQueue.then(task, task); operationQueue = next.catch(() => {}); return next; }
-  function serializedBuilder(task) { const next = builderQueue.then(task, task); builderQueue = next.catch(() => {}); return next; }
   function serializedCommission(task) { const next = commissionQueue.then(task, task); commissionQueue = next.catch(() => {}); return next; }
-  function serializedCourseThreshold(task) { const next = courseThresholdQueue.then(task, task); courseThresholdQueue = next.catch(() => {}); return next; }
   function serializedAchievement(task) { const next = achievementQueue.then(task, task); achievementQueue = next.catch(() => {}); return next; }
   function serializedSound(task) { const next = soundQueue.then(task, task); soundQueue = next.catch(() => {}); return next; }
-
-  function commissionStateApi() {
-    if (!globalThis.StudyWingCommissionState && typeof importScripts === "function") {
-      try {
-        importScripts("commission-state.js");
-      } catch (error) {
-        console.warn(
-          "[PlumePilot Commissione] Modello di stato non ancora disponibile:",
-          error?.message || error,
-        );
-      }
-    }
-    const api = globalThis.StudyWingCommissionState;
-    return api &&
-      typeof api.createSnapshot === "function" &&
-      typeof api.normalizeStoredSnapshot === "function" &&
-      typeof api.shouldNotifyChange === "function"
-      ? api
-      : null;
-  }
 
   function safeCommissionText(value, maxLength = 800) {
     return typeof value === "string" ? value.slice(0, maxLength) : null;
@@ -98,140 +88,28 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     };
   }
 
-  function commissionExamKey(exam) {
-    const platformId = normalizedPlatformId(exam?.platformId) || "pegaso";
-    const examId = Number(exam?.exam_id);
-    return Number.isFinite(examId) ? `${platformId}:${examId}` : null;
-  }
-
-  function storeCommissionPayload(message) {
-    return serializedCommission(async () => {
-      const commissionStates = commissionStateApi();
-      if (!commissionStates) {
-        return { accepted: false, reason: "commission-state-unavailable" };
-      }
-      const platformId = normalizedPlatformId(message?.platformId);
-      if (!platformId || !Array.isArray(message?.exams)) {
-        return { accepted: false, reason: "invalid-payload" };
-      }
-      const platformExams = message.exams
-        .slice(0, 200)
-        .map(normalizeCommissionExam)
-        .filter(Boolean)
-        .map((exam) => ({ ...exam, platformId }));
-      const stored = await storageGetMany({
-        commissionExamTrackingInitialized: false,
-        commissionExamTrackingInitializedByPlatform: {},
-        commissionExamSnapshots: {},
-        commissionUnseenExamIds: [],
-        commissionExams: [],
-        commissionExamsCapturedAtByPlatform: {},
-      });
-      const previousSnapshots = stored.commissionExamSnapshots && typeof stored.commissionExamSnapshots === "object"
-        ? stored.commissionExamSnapshots
-        : {};
-      const initializedByPlatform = stored.commissionExamTrackingInitializedByPlatform &&
-        typeof stored.commissionExamTrackingInitializedByPlatform === "object"
-        ? { ...stored.commissionExamTrackingInitializedByPlatform }
-        : {};
-      if (stored.commissionExamTrackingInitialized === true && initializedByPlatform.pegaso !== true) {
-        initializedByPlatform.pegaso = true;
-      }
-      const initialized = initializedByPlatform[platformId] === true;
-      const existingExams = Array.isArray(stored.commissionExams)
-        ? stored.commissionExams
-            .map((exam) => exam && typeof exam === "object"
-              ? { ...exam, platformId: normalizedPlatformId(exam.platformId) || "pegaso" }
-              : null)
-            .filter(Boolean)
-        : [];
-      const previousExams = new Map(existingExams.map((exam) => [commissionExamKey(exam), exam]));
-      const nextSnapshots = { ...previousSnapshots };
-      for (const key of Object.keys(nextSnapshots)) {
-        if (key.startsWith(`${platformId}:`)) delete nextSnapshots[key];
-      }
-      const newlyChangedIds = [];
-      const soundChanges = [];
-      for (const exam of platformExams) {
-        const key = commissionExamKey(exam);
-        if (!key) continue;
-        const snapshot = commissionStates.createSnapshot(exam);
-        nextSnapshots[key] = snapshot;
-        if (!initialized) continue;
-        const previousSnapshot = commissionStates.normalizeStoredSnapshot(
-          previousSnapshots[key] ?? (platformId === "pegaso" ? previousSnapshots[String(exam.exam_id)] : null),
-          previousExams.get(key),
-        );
-        if (commissionStates.shouldNotifyChange(previousSnapshot, snapshot)) newlyChangedIds.push(key);
-        if (previousSnapshot?.state === commissionStates.STATES.PENDING && snapshot.state !== commissionStates.STATES.PENDING) {
-          soundChanges.push(`${key}-${snapshot.state}`);
-        }
-      }
-      const currentPlatformKeys = new Set(platformExams.map(commissionExamKey).filter(Boolean));
-      const normalizedStoredUnseen = (Array.isArray(stored.commissionUnseenExamIds) ? stored.commissionUnseenExamIds : [])
-        .map((value) => {
-          if (typeof value === "string" && /^(?:pegaso|mercatorum|utsr):\d+$/.test(value)) return value;
-          const legacyId = Number(value);
-          return Number.isFinite(legacyId) ? `pegaso:${legacyId}` : null;
-        })
-        .filter(Boolean);
-      const unseen = [...new Set([
-        ...normalizedStoredUnseen.filter((key) => !key.startsWith(`${platformId}:`) || currentPlatformKeys.has(key)),
-        ...newlyChangedIds,
-      ])];
-      const exams = [
-        ...existingExams.filter((exam) => exam.platformId !== platformId),
-        ...platformExams,
-      ];
-      initializedByPlatform[platformId] = true;
-      const capturedAt = Number(message.capturedAt) || Date.now();
-      const capturedAtByPlatform = stored.commissionExamsCapturedAtByPlatform &&
-        typeof stored.commissionExamsCapturedAtByPlatform === "object"
-        ? { ...stored.commissionExamsCapturedAtByPlatform, [platformId]: capturedAt }
-        : { [platformId]: capturedAt };
-      await storageSet({
-        commissionExams: exams,
-        commissionExamsCapturedAt: capturedAt,
-        commissionExamsCapturedAtByPlatform: capturedAtByPlatform,
-        commissionExamSnapshots: nextSnapshots,
-        commissionExamTrackingInitialized: true,
-        commissionExamTrackingInitializedByPlatform: initializedByPlatform,
-        commissionUnseenExamIds: unseen,
-      });
-      return {
-        accepted: true,
-        capturedAt,
-        platformId,
-        examCount: platformExams.length,
-        newVerdictCount: newlyChangedIds.length,
-        soundEventId: soundChanges.length
-          ? `commission:${platformId}:${capturedAt}:${soundChanges.sort().join(".")}`
-          : null,
-      };
-    });
-  }
-
   function normalizedCourseCode(value) {
     return typeof value === "string" && /^[A-Za-z0-9_-]{3,80}$/.test(value)
       ? value
       : null;
   }
 
-  function courseStorageKey(platformId, courseCode) {
-    const platform = normalizedPlatformId(platformId);
-    const course = normalizedCourseCode(courseCode);
-    return platform && course ? `${platform}:${course}` : null;
-  }
+
   function newlyUnlockedRewards(api, previousState, nextState) {
     const before = new Set(api.normalizeState(previousState).unlockedCosmeticIds);
     return api.normalizeState(nextState).unlockedCosmeticIds.filter((id) => !before.has(id));
+  }
+
+  async function isGamingActive() {
+    const preferences = await storageGetMany({ visualStyle: "standard", extensionTheme: null });
+    return globalThis.PlumePilotThemes.resolve(preferences).style === "gaming";
   }
 
   async function claimAchievementUnlocked(achievementId) {
       const api = globalThis.StudyWingAchievements;
       const definition = api.CATALOGUE.find((item) => item.id === achievementId);
       if (!definition) return { accepted: false, reason: "unknown-achievement" };
-      if (await storageGet("visualStyle") !== "gaming") {
+      if (!(await isGamingActive())) {
         return { accepted: false, reason: "gaming-inactive" };
       }
       const stored = await storageGet(api.STATE_KEY);
@@ -290,7 +168,7 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     return serializedAchievement(async () => {
       const snapshot = normalizedLessonCompletionSnapshot(message);
       if (!snapshot) return { accepted: false, reason: "invalid-lesson-snapshot" };
-      const gamingActive = await storageGet("visualStyle") === "gaming";
+      const gamingActive = await isGamingActive();
       if (!gamingActive) return { accepted: false, reason: "gaming-inactive" };
       const achievementState = globalThis.StudyWingAchievements.normalizeState(
         await storageGet(globalThis.StudyWingAchievements.STATE_KEY),
@@ -435,7 +313,7 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
         keys.sort((first, second) => Number(progress[second]?.updatedAt || 0) - Number(progress[first]?.updatedAt || 0));
         for (const key of keys.slice(900)) delete progress[key];
       }
-      const gamingActive = await storageGet("visualStyle") === "gaming";
+      const gamingActive = await isGamingActive();
       if (previous.eligible !== true || !gamingActive || state.totalExp >= api.MAX_EXP) {
         const observedState = api.normalizeState({ ...state, videoChapterProgress: progress });
         await storageSet({ [api.STATE_KEY]: observedState });
@@ -450,406 +328,671 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     });
   }
 
-  function claimCourseProgressThreshold(platformId, courseCode) {
-    return serializedCourseThreshold(async () => {
-      const key = courseStorageKey(platformId, courseCode);
-      if (!key) return { accepted: false, reason: "invalid-course" };
-      const notified = await storageGet(COURSE_THRESHOLD_NOTIFIED_KEY) || {};
-      const legacyKey = platformId === "pegaso" ? courseCode : null;
-      if (notified[key] === true || (legacyKey && notified[legacyKey] === true)) {
-        if (legacyKey && notified[legacyKey] === true) {
-          const migrated = { ...notified, [key]: true };
-          delete migrated[legacyKey];
-          await storageSet({ [COURSE_THRESHOLD_NOTIFIED_KEY]: migrated });
-        }
-        return { accepted: false, reason: "already-notified" };
-      }
-      const next = { ...notified, [key]: true };
-      if (legacyKey) delete next[legacyKey];
-      await storageSet({
-        [COURSE_THRESHOLD_NOTIFIED_KEY]: next,
-      });
-      return { accepted: true };
-    });
-  }
-
   function normalizedPlatformId(value) {
     return SUPPORTED_PLATFORM_IDS.has(value) ? value : null;
   }
 
-  async function currentCommissionLease(platformId) {
-    const normalized = normalizedPlatformId(platformId);
-    if (!normalized) return null;
-    const leases = await storageGet(COMMISSION_LEASES_KEY) || {};
-    const lease = leases?.[normalized];
-    if (!lease || typeof lease !== "object") return null;
-    if (
-      !Number.isFinite(Number(lease.expiresAt)) ||
-      Number(lease.expiresAt) <= Date.now() ||
-      Number(lease.expiresAt) - Date.now() > COMMISSION_LEASE_MS * 2
-    ) {
-      const next = { ...leases };
-      delete next[normalized];
-      await storageSet({ [COMMISSION_LEASES_KEY]: next });
-      return null;
-    }
-    return lease;
+  const COMMISSION_COMMANDS = new Set([
+    "PEGASO_COMMISSION_CHECK_CLAIM", "PEGASO_COMMISSION_CHECK_RELEASE", "PEGASO_COMMISSION_PAYLOAD_STORE",
+    "PEGASO_COMMISSION_OBSERVATION_GET", "PEGASO_COMMISSION_OBSERVATION_REVOKE",
+    "PEGASO_COMMISSION_MARK_SEEN", "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS",
+  ]);
+  // Only live leases are bound to a source document. The legacy history is a
+  // presentation feature and carries no provider or account authority.
+  const commissionDocuments = new Map();
+
+  function sameCommissionDocument(record, source) {
+    return sameDocument(record?.source, source) && record.source.commissionGeneration === source.commissionGeneration;
   }
 
-  function claimCommissionCheck(sourceTabId, platformId) {
-    return serializedCommission(async () => {
-      const normalized = normalizedPlatformId(platformId);
-      if (!normalized) return { accepted: false, reason: "invalid-platform" };
-      const now = Date.now();
-      const captures = await storageGet(COMMISSION_CAPTURES_KEY) || {};
-      const capturedAt = Number(captures?.[normalized]);
-      const captureAge = now - capturedAt;
-      if (
-        Number.isFinite(capturedAt) &&
-        capturedAt > 0 &&
-        captureAge >= 0 &&
-        captureAge < COMMISSION_CHECK_INTERVAL_MS
-      ) {
-        return {
-          accepted: false,
-          reason: "fresh",
-          nextCheckAt: capturedAt + COMMISSION_CHECK_INTERVAL_MS,
-        };
-      }
-
-      const existing = await currentCommissionLease(normalized);
-      if (existing) {
-        return {
-          accepted: false,
-          reason: "busy",
-          nextCheckAt: Number(existing.expiresAt),
-        };
-      }
-
-      const lease = {
-        id: crypto.randomUUID(),
-        platformId: normalized,
-        sourceTabId,
-        startedAt: now,
-        expiresAt: now + COMMISSION_LEASE_MS,
+  function commissionHistoryStorage(domain) {
+    const [incognito, container] = JSON.parse(domain);
+    if (!incognito && (container === null || container === "firefox-default")) {
+      return {
+        read: () => storageGetMany(COMMISSION_HISTORY_DEFAULTS),
+        write: storageSet,
+        clear: () => chrome.storage.local.remove(LEGACY_COMMISSION_KEYS),
       };
-      const leases = await storageGet(COMMISSION_LEASES_KEY) || {};
-      await storageSet({ [COMMISSION_LEASES_KEY]: { ...leases, [normalized]: lease } });
-      return { accepted: true, leaseId: lease.id, expiresAt: lease.expiresAt };
-    });
+    }
+    const storage = incognito ? chrome.storage.session : chrome.storage.local;
+    const key = COMMISSION_HISTORY_PREFIX + domain;
+    return {
+      read: async () => ({ ...COMMISSION_HISTORY_DEFAULTS, ...(await storage.get(key))[key] }),
+      write: history => storage.set({ [key]: history }),
+      clear: () => storage.remove(key),
+    };
   }
 
-  function releaseCommissionCheck(leaseId, platformId) {
-    return serializedCommission(async () => {
-      const normalized = normalizedPlatformId(platformId);
-      if (!normalized) return { accepted: false };
-      const lease = await currentCommissionLease(normalized);
-      if (!lease || lease.id !== leaseId) return { accepted: false };
-      const leases = await storageGet(COMMISSION_LEASES_KEY) || {};
-      const next = { ...leases };
-      delete next[normalized];
-      await storageSet({ [COMMISSION_LEASES_KEY]: next });
+  async function signalCommissionChange() {
+    try { await storageSet({ commissionObservationChanged: crypto.randomUUID() }); }
+    catch { /* The next menu read can recover the committed state. */ }
+  }
+
+  function commissionExamKey(exam) {
+    const platformId = normalizedPlatformId(exam?.platformId) || "pegaso";
+    const examId = Number(exam?.exam_id);
+    return Number.isFinite(examId) ? `${platformId}:${examId}` : null;
+  }
+
+  function compareCommissionHistory(stored, platformId, platformExams, capturedAt) {
+    const commissionStates = globalThis.StudyWingCommissionState;
+    const previousSnapshots = stored.commissionExamSnapshots && typeof stored.commissionExamSnapshots === "object"
+      ? stored.commissionExamSnapshots
+      : {};
+    const initializedByPlatform = stored.commissionExamTrackingInitializedByPlatform &&
+      typeof stored.commissionExamTrackingInitializedByPlatform === "object"
+      ? { ...stored.commissionExamTrackingInitializedByPlatform }
+      : {};
+    if (stored.commissionExamTrackingInitialized === true && initializedByPlatform.pegaso !== true) {
+      initializedByPlatform.pegaso = true;
+    }
+    const initialized = initializedByPlatform[platformId] === true;
+    const existingExams = Array.isArray(stored.commissionExams)
+      ? stored.commissionExams
+          .map((exam) => exam && typeof exam === "object"
+            ? { ...exam, platformId: normalizedPlatformId(exam.platformId) || "pegaso" }
+            : null)
+          .filter(Boolean)
+      : [];
+    const previousExams = new Map(existingExams.map((exam) => [commissionExamKey(exam), exam]));
+    const nextSnapshots = { ...previousSnapshots };
+    for (const key of Object.keys(nextSnapshots)) {
+      if (key.startsWith(`${platformId}:`)) delete nextSnapshots[key];
+    }
+    const newlyChangedIds = [];
+    let notifySound = false;
+    for (const exam of platformExams) {
+      const key = commissionExamKey(exam);
+      if (!key) continue;
+      const snapshot = commissionStates.createSnapshot(exam);
+      nextSnapshots[key] = snapshot;
+      if (!initialized) continue;
+      const previousSnapshot = commissionStates.normalizeStoredSnapshot(
+        previousSnapshots[key] ?? (platformId === "pegaso" ? previousSnapshots[String(exam.exam_id)] : null),
+        previousExams.get(key),
+      );
+      if (commissionStates.shouldNotifyChange(previousSnapshot, snapshot)) newlyChangedIds.push(key);
+      if (previousSnapshot?.state === commissionStates.STATES.PENDING && snapshot.state !== commissionStates.STATES.PENDING) {
+        notifySound = true;
+      }
+    }
+    const currentPlatformKeys = new Set(platformExams.map(commissionExamKey).filter(Boolean));
+    const normalizedStoredUnseen = (Array.isArray(stored.commissionUnseenExamIds) ? stored.commissionUnseenExamIds : [])
+      .map((value) => {
+        if (typeof value === "string" && /^(?:pegaso|mercatorum|utsr):\d+$/.test(value)) return value;
+        const legacyId = Number(value);
+        return Number.isFinite(legacyId) ? `pegaso:${legacyId}` : null;
+      })
+      .filter(Boolean);
+    const unseen = [...new Set([
+      ...normalizedStoredUnseen.filter((key) => !key.startsWith(`${platformId}:`) || currentPlatformKeys.has(key)),
+      ...newlyChangedIds,
+    ])];
+    const exams = [
+      ...existingExams.filter((exam) => exam.platformId !== platformId),
+      ...platformExams,
+    ];
+    initializedByPlatform[platformId] = true;
+    const capturedAtByPlatform = stored.commissionExamsCapturedAtByPlatform &&
+      typeof stored.commissionExamsCapturedAtByPlatform === "object"
+      ? { ...stored.commissionExamsCapturedAtByPlatform, [platformId]: capturedAt }
+      : { [platformId]: capturedAt };
+    return {
+      history: {
+        commissionExams: exams,
+        commissionExamsCapturedAt: capturedAt,
+        commissionExamsCapturedAtByPlatform: capturedAtByPlatform,
+        commissionExamSnapshots: nextSnapshots,
+        commissionExamTrackingInitialized: true,
+        commissionExamTrackingInitializedByPlatform: initializedByPlatform,
+        commissionUnseenExamIds: unseen,
+      },
+      notifySound,
+    };
+  }
+
+  async function dispatchCommission(message, sender) {
+    const popup = await popupOperationTab(message, sender);
+    const caller = popup ? null : await operationCaller(message, sender);
+    const source = caller?.role === "source" ? caller.source : null;
+    const domain = popup ? partition(popup) : source?.partition;
+    if (!domain) return deniedOperation();
+    const historyStorage = commissionHistoryStorage(domain);
+
+    if (message.type === "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS") {
+      for (const [tabId, record] of commissionDocuments) {
+        if (record.source.partition === domain) commissionDocuments.delete(tabId);
+      }
+      const tabs = await queryTabs();
+      await Promise.allSettled(tabs.filter(tab => partition(tab) === domain && Number.isInteger(tab.id))
+        .map(tab => sendTabMessage(tab.id, { type: "PEGASO_CLEAR_COMMISSION_MEMORY" })));
+      await historyStorage.clear();
+      await signalCommissionChange();
       return { accepted: true };
-    });
-  }
+    }
 
-  function releaseCommissionCheckForTab(tabId) {
-    return serializedCommission(async () => {
-      const leases = await storageGet(COMMISSION_LEASES_KEY) || {};
-      const next = { ...leases };
-      let released = false;
-      for (const [platformId, lease] of Object.entries(leases)) {
-        if (lease?.sourceTabId === tabId) {
-          delete next[platformId];
-          released = true;
+    const enabled = await storageGet("commissionCheckEnabled") === true;
+    if (source && (!id(source.commissionGeneration) ||
+        !sameCommissionDocument({ source }, await sourceBinding(await tabInfo(source.tabId), source.documentId)))) {
+      return deniedOperation();
+    }
+    if (message.type === "PEGASO_COMMISSION_OBSERVATION_GET") {
+      if (!enabled) return { accepted: true, commissionCheckEnabled: false };
+      const stored = await historyStorage.read();
+      return { accepted: true, commissionCheckEnabled: true,
+        commissionExams: stored.commissionExams, commissionExamsCapturedAt: stored.commissionExamsCapturedAt,
+        commissionUnseenExamIds: stored.commissionUnseenExamIds };
+    }
+    if (message.type === "PEGASO_COMMISSION_MARK_SEEN" && enabled) {
+      const stored = await historyStorage.read();
+      await historyStorage.write({ ...stored, commissionUnseenExamIds: [] });
+      await signalCommissionChange();
+      return { accepted: true };
+    }
+    if (!source) return deniedOperation();
+    const { tabId } = source;
+    const record = commissionDocuments.get(tabId);
+    if (message.type === "PEGASO_COMMISSION_OBSERVATION_REVOKE") {
+      commissionDocuments.delete(tabId);
+      return { accepted: true };
+    }
+    const host = new URL(source.url).hostname;
+    const platformId = [...SUPPORTED_PLATFORM_IDS].find(id => host === id + ".multiversity.click" ||
+      host.endsWith("." + id + ".multiversity.click"));
+    if (!platformId || message.platformId !== platformId) return deniedOperation();
+    if (message.type === "PEGASO_COMMISSION_CHECK_RELEASE") {
+      if (!sameCommissionDocument(record, source) || record.lease.id !== message.leaseId) return deniedOperation();
+      commissionDocuments.delete(tabId);
+      return { accepted: true };
+    }
+    if (!enabled) return deniedOperation();
+    if (message.type === "PEGASO_COMMISSION_CHECK_CLAIM") {
+      const stored = await historyStorage.read();
+      const now = Date.now();
+      const capturedAt = stored.commissionExamsCapturedAtByPlatform?.[platformId];
+      if (capturedAt > 0 && capturedAt <= now && now - capturedAt < COMMISSION_CHECK_INTERVAL_MS) {
+        return { accepted: false, nextCheckAt: capturedAt + COMMISSION_CHECK_INTERVAL_MS };
+      }
+      for (const [key, entry] of commissionDocuments) {
+        if (entry.lease.expiresAt <= now || (key === tabId && !sameCommissionDocument(entry, source))) {
+          commissionDocuments.delete(key);
         }
       }
-      if (released) await storageSet({ [COMMISSION_LEASES_KEY]: next });
-      return { accepted: true, released };
-    });
-  }
-  async function currentOperation() {
-    const operation = await storageGet(OPERATION_KEY);
-    if (operation && Date.now() - operation.startedAt > MAX_OPERATION_AGE_MS) { await storageRemove(OPERATION_KEY); return null; }
-    return operation;
-  }
-  function operationOwnerTabId(operation) {
-    if (!operation) return null;
-    if (operation.phase === "building" && Number.isInteger(operation.builderTabId)) {
-      return operation.builderTabId;
+      const busy = [...commissionDocuments.values()].find(entry =>
+        entry.source.partition === domain && entry.platformId === platformId);
+      if (busy) return { accepted: false, nextCheckAt: busy.lease.expiresAt };
+      if (!commissionDocuments.has(tabId) && commissionDocuments.size >= 32) return deniedOperation();
+      const lease = { id: crypto.randomUUID(), expiresAt: now + COMMISSION_LEASE_MS };
+      commissionDocuments.set(tabId, { source, platformId, lease });
+      return { accepted: true, leaseId: lease.id, expiresAt: lease.expiresAt };
     }
-    return Number.isInteger(operation.sourceTabId) ? operation.sourceTabId : null;
+    if (!sameCommissionDocument(record, source) || record.lease.id !== message.leaseId ||
+        record.lease.expiresAt <= Date.now() ||
+        !Array.isArray(message.exams) || message.exams.length > 200) return deniedOperation();
+    const exams = message.exams.map(normalizeCommissionExam);
+    if (exams.some(exam => !exam)) return deniedOperation();
+    const seen = new Set();
+    for (const { exam_id } of exams) {
+      if (!Number.isSafeInteger(exam_id) || exam_id <= 0 || seen.has(exam_id)) return deniedOperation();
+      seen.add(exam_id);
+    }
+    const stored = await historyStorage.read();
+    if (await storageGet("commissionCheckEnabled") !== true) return deniedOperation();
+    const current = await sourceBinding(await tabInfo(tabId), source.documentId);
+    const capturedAt = Date.now();
+    if (!sameCommissionDocument(record, current) || record.lease.expiresAt <= capturedAt) return deniedOperation();
+    const { history, notifySound } = compareCommissionHistory(stored, platformId,
+      exams.map(exam => ({ ...exam, platformId })), capturedAt);
+    await historyStorage.write(history);
+    commissionDocuments.delete(tabId);
+    await signalCommissionChange();
+    return { accepted: true, capturedAt, soundEventId: notifySound ? "commission:" + record.lease.id : null };
   }
-  function tabExists(tabId) {
-    if (!Number.isInteger(tabId)) return Promise.resolve(false);
-    return new Promise((resolve) => chrome.tabs.get(tabId, () => {
-      const exists = !chrome.runtime.lastError;
-      resolve(exists);
-    }));
+
+  function retireCommissionTab(tabId, windowClosing = false) {
+    return serializedCommission(async () => {
+      commissionDocuments.delete(tabId);
+      if (!windowClosing || (await queryTabs()).some(tab => tab.incognito)) return;
+      const records = await chrome.storage.session.get(null);
+      const privateHistoryKeys = Object.keys(records).filter(key => key.startsWith(COMMISSION_HISTORY_PREFIX + "[true,"));
+      if (privateHistoryKeys.length) await chrome.storage.session.remove(privateHistoryKeys);
+    });
   }
-  async function removeOperation(operation) {
-    await storageRemove(OPERATION_KEY);
-    if (operation?.jobKey) await storageRemove(operation.jobKey);
+
+  // Session storage is extension-only. Menus receive a status projection.
+  const JOB_PREFIX = "pegasoExportJob:";
+  const BUILDERS = { materials: "materials-builder.html", tests: "test-builder.html",
+    pdf: "pdf-builder.html", epub: "epub-builder.html" };
+  const BATCH_KINDS = new Set(["turbo", "objectives"]);
+  const OPERATION_MESSAGES = new Set([
+    "GET_OPERATION", "SOURCE_PAGE_READY", "ACQUIRE_OPERATION", "START_EXPORT", "START_TEST_EXPORT",
+    "CANCEL_EXPORT", "INVALIDATE_MATERIAL_CACHE", "UPDATE_OPERATION", "RELEASE_OPERATION",
+    "OPEN_EXPORT_BUILDER", "CLAIM_EXPORT_JOB", "VALIDATE_BUILD", "BEGIN_BUILD", "RENEW_BUILD", "COMMIT_BUILD",
+  ].map(name => "PEGASO_" + name));
+  const MAX_COLLECTION_ROWS = 1200;
+  const MAX_COLLECTION_BYTES = 4 * 1024 * 1024;
+  const id = value => typeof value === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(value);
+  const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+  const text = (value, limit) => typeof value === "string" && value.length <= limit;
+  const deniedOperation = () => ({ accepted: false });
+  const sessionGet = async key => (await chrome.storage.session.get(key))[key] ?? null;
+  const sessionSet = values => chrome.storage.session.set(values);
+  const sessionRemove = keys => chrome.storage.session.remove(keys);
+  const tabInfo = async tabId => {
+    try { return await chrome.tabs.get(tabId); }
+    catch { return null; }
+  };
+  const partition = tab => typeof tab?.incognito === "boolean" &&
+    (tab.cookieStoreId === undefined || /^[\w-]{1,48}$/.test(tab.cookieStoreId))
+    ? JSON.stringify([tab.incognito, tab.cookieStoreId ?? null]) : null;
+  const sameDocument = (a, b) => Boolean(a && b && a.tabId === b.tabId && a.partition === b.partition &&
+    a.url === b.url && a.token === b.token && (a.documentId == null || b.documentId == null || a.documentId === b.documentId));
+  const sameAcademicDocument = (a, b) => sameDocument(a, b) && a.academicGeneration === b.academicGeneration;
+  const sameTarget = (a, b) => Boolean(a && b && a.tabId === b.tabId && a.partition === b.partition && a.url === b.url);
+  const sourceUrl = url => /^https:\/\/(?:[a-z\d-]+\.)*(?:pegaso|mercatorum|utsr)\.multiversity\.click(?::443)?(?:\/|$)/i.test(url);
+  const pageUrl = url => {
+    try { const page = new URL(url); page.hash = ""; return page.href; }
+    catch { return ""; }
+  };
+  const expired = operation => Date.now() - operation.startedAt >= (BATCH_KINDS.has(operation.kind) ? MAX_OPERATION_AGE_MS : DOCUMENT_AGE_MS);
+  const matchesTab = (tab, binding) => !tab?.discarded && tab?.id === binding.tabId &&
+    (tab.url === undefined || pageUrl(tab.url) === binding.url) && partition(tab) === binding.partition;
+
+  async function sourceBinding(tab, documentId) {
+    if (!tab || (tab.url !== undefined && !sourceUrl(tab.url)) || tab.discarded || !partition(tab)) return null;
+    const options = documentId ? { documentId } : { frameId: 0 };
+    const proof = await sendTabMessage(tab.id, { type: "PEGASO_OPERATION_DOCUMENT" }, options).catch(() => null);
+    const url = pageUrl(proof?.url);
+    const binding = { tabId: tab.id, partition: partition(tab), url, token: proof?.token, documentId: documentId ?? null,
+      ...(id(proof?.commissionGeneration) && { commissionGeneration: proof.commissionGeneration }),
+      ...(id(proof?.academicGeneration) && { academicGeneration: proof.academicGeneration }) };
+    return id(proof?.token) && sourceUrl(url) && matchesTab(tab, binding) && matchesTab(await tabInfo(tab.id), binding)
+      ? binding : null;
   }
-  function releaseForTab(tabId) {
-    return serialized(async () => {
-      const operation = await currentOperation();
-      if (!operation || operationOwnerTabId(operation) !== tabId) {
-        return { accepted: true, released: false };
+
+  async function popupOperationTab(message, sender) {
+    if (sender?.id !== chrome.runtime.id || (sender.documentLifecycle && sender.documentLifecycle !== "active") ||
+        sender.tab || (sender.frameId !== 0 && sender.frameId !== undefined) ||
+        sender.url !== chrome.runtime.getURL("popup.html") ||
+        !Number.isInteger(message.popupWindowId) || typeof message.popupIncognito !== "boolean") return null;
+    const [tab] = await chrome.tabs.query({ active: true, windowId: message.popupWindowId });
+    if (!tab || tab.windowId !== message.popupWindowId || tab.incognito !== message.popupIncognito ||
+        (typeof sender.incognito === "boolean" && sender.incognito !== tab.incognito) ||
+        (message.sourceTabId !== undefined && message.sourceTabId !== tab.id)) return null;
+    return tab;
+  }
+
+  async function operationCaller(message, sender) {
+    if (sender?.id !== chrome.runtime.id || (sender.documentLifecycle && sender.documentLifecycle !== "active")) return null;
+    if (!sender.tab) {
+      const source = await sourceBinding(await popupOperationTab(message, sender));
+      return source && { role: "popup", source };
+    }
+    if (sender.frameId !== 0 || !Number.isInteger(sender.tab?.id) || !id(message.documentToken) ||
+        (message.sourceTabId !== undefined && message.sourceTabId !== sender.tab.id)) return null;
+    const tab = await tabInfo(sender.tab.id);
+    if (!tab || tab.discarded || !partition(tab) || partition(tab) !== partition(sender.tab) ||
+        (typeof sender.incognito === "boolean" && sender.incognito !== tab.incognito)) return null;
+    const senderUrl = pageUrl(sender.url);
+    const url = pageUrl(tab.url ?? sender.url);
+    if (sourceUrl(senderUrl) && sourceUrl(url) && new URL(senderUrl).origin === new URL(url).origin) {
+      const source = await sourceBinding(tab, sender.documentId);
+      return source?.token === message.documentToken ? { role: "source", source } : null;
+    }
+
+    const binding = { tabId: tab.id, partition: partition(tab), url, token: message.documentToken,
+      documentId: sender.documentId ?? null };
+    if (senderUrl !== url || typeof sender.url !== "string") return null;
+    for (const [collection, page] of Object.entries(BUILDERS)) {
+      const prefix = chrome.runtime.getURL(page) + "?job=";
+      if (!url.startsWith(prefix) || !id(url.slice(prefix.length))) continue;
+      const jobKey = JOB_PREFIX + url.slice(prefix.length);
+      const job = await sessionGet(jobKey);
+      if (job?.collection === collection && sameTarget(job.builder, binding) &&
+          (!job.builder.token || sameDocument(job.builder, binding))) {
+        return { role: "builder", source: job.source, binding, jobKey, job };
       }
-      await removeOperation(operation);
-      return { accepted: true, released: true, kind: operation.kind };
-    });
+    }
+    return null;
   }
-  function reconcileOperationOwner() {
-    return serialized(async () => {
-      const operation = await currentOperation();
-      if (!operation) return { accepted: true, released: false, operation: null };
-      const ownerTabId = operationOwnerTabId(operation);
-      if (await tabExists(ownerTabId)) {
-        return { accepted: true, released: false, operation };
+
+  const operationStatus = operation => operation && ({
+    id: operation.id, kind: operation.kind, phase: operation.phase, message: operation.message,
+    sourceTabId: operation.source.tabId, builderTabId: operation.builder?.tabId,
+    startedAt: operation.startedAt,
+  });
+  const visibleOperation = (operation, caller) => sameAcademicDocument(operation?.source, caller.source) ? operationStatus(operation) : null;
+
+  async function signalOperationChange() {
+    // Contains no ownership or status data. Read the projection through the dispatcher.
+    try { await storageSet({ pegasoOperationChanged: crypto.randomUUID() }); }
+    catch { /* A UI notification failure cannot roll back an operation. */ }
+  }
+
+  async function saveOperation(operation, extra = {}) {
+    await sessionSet({ ...extra, [OPERATION_KEY]: operation });
+    await signalOperationChange();
+    return { accepted: true, operation: operationStatus(operation) };
+  }
+
+  async function clearOperation(operation, dropJob = false) {
+    await sessionRemove(dropJob && operation.jobKey ? [operation.jobKey, OPERATION_KEY] : OPERATION_KEY);
+    await signalOperationChange();
+    return { accepted: true };
+  }
+
+  async function liveSource(source) {
+    const current = await sourceBinding(await tabInfo(source.tabId), source.documentId);
+    return sameAcademicDocument(current, source);
+  }
+
+  async function retireAbandoned(operation) {
+    if (!operation) return null;
+    const owner = operation.builder ?? operation.source;
+    const tab = await tabInfo(owner.tabId);
+    if (operation.phase === "opening" && operation.builder && tab) return operation;
+    if (operation.phase !== "opening" && tab && partition(tab) === owner.partition &&
+        (tab.url === undefined || pageUrl(tab.url) === owner.url)) {
+      if (operation.builder) return operation;
+      const current = await sourceBinding(tab);
+      // A temporarily unavailable proof cannot establish abandonment.
+      if (!current || sameAcademicDocument(current, owner)) return operation;
+    }
+    // Local bookkeeping only. Never replay, acknowledge a download, or infer a provider outcome.
+    await clearOperation(operation, true);
+    return null;
+  }
+
+  async function cleanupClosedTab(tabId) {
+    const operation = await sessionGet(OPERATION_KEY);
+    const ownerTabId = operation?.builder?.tabId ?? operation?.source?.tabId;
+    if (ownerTabId === tabId) await clearOperation(operation, true);
+    const state = await chrome.storage.session.get(null);
+    const keys = Object.keys(state).filter(key => key.startsWith(JOB_PREFIX) && state[key]?.builder?.tabId === tabId);
+    if (keys.length) await sessionRemove(keys);
+  }
+
+  function startingMessage(kind) {
+    if (kind === "turbo") return "Avvio dei test automatici…";
+    if (kind === "objectives") return "Avvio del completamento degli Obiettivi…";
+    if (kind === "tests") return "Avvio della raccolta dei test di autovalutazione…";
+    if (kind === "materials") return "Avvio della raccolta delle dispense del corso…";
+    return `Avvio della raccolta delle dispense per il ${kind.toUpperCase()}…`;
+  }
+
+  async function acquireOperation(kind, caller, existing) {
+    existing = await retireAbandoned(existing);
+    if (existing) return { accepted: false, operation: visibleOperation(existing, caller) };
+    if (!await liveSource(caller.source)) return deniedOperation();
+    const operation = { id: crypto.randomUUID(), kind, startedAt: Date.now(),
+      phase: BATCH_KINDS.has(kind) ? "running" : "collecting", message: startingMessage(kind), source: caller.source };
+    if (caller.role === "builder") {
+      Object.assign(operation, { phase: "building", message: `Creazione ${kind.toUpperCase()} in corso…`,
+        builder: caller.binding, jobKey: caller.jobKey, reusableJob: true });
+    }
+    return saveOperation(operation);
+  }
+
+  function sendToSource(source, message) {
+    return sendTabMessage(source.tabId, { ...message, documentToken: source.token, documentUrl: source.url, academicGeneration: source.academicGeneration },
+      source.documentId ? { documentId: source.documentId } : { frameId: 0 });
+  }
+
+  async function retireLegacyExportStorage() {
+    // Older versions used these exact local keys. The new dispatcher never reads them.
+    const stored = await chrome.storage.local.get(null);
+    const legacy = stored[OPERATION_KEY];
+    const keys = Object.entries(stored).filter(([key, job]) =>
+      key.startsWith(JOB_PREFIX) && id(key.slice(JOB_PREFIX.length)) && object(job) &&
+      Object.hasOwn(BUILDERS, job.format) && id(job.operationId) && Number.isInteger(job.courseTabId) &&
+      Array.isArray(job[job.format === "tests" ? "tests" : "materials"])).map(([key]) => key);
+    if (object(legacy) && id(legacy.id) && Number.isInteger(legacy.sourceTabId) &&
+        Number.isFinite(legacy.startedAt) && (Object.hasOwn(BUILDERS, legacy.kind) || BATCH_KINDS.has(legacy.kind)) &&
+        ["collecting", "running", "stopping", "building"].includes(legacy.phase)) keys.push(OPERATION_KEY);
+    if (keys.length) await chrome.storage.local.remove(keys);
+  }
+
+  function collectionPayload(payload, kind) {
+    const field = kind === "tests" ? "tests" : "materials";
+    const invalid = { reason: "invalid-collection" };
+    const limit = { reason: "collection-limit" };
+    if (!object(payload) || !Array.isArray(payload[field]) || !payload[field].length || !Array.isArray(payload.missing)) {
+      return invalid;
+    }
+    if (payload[field].length > MAX_COLLECTION_ROWS || payload.missing.length > MAX_COLLECTION_ROWS) return limit;
+    // Bound serialized storage use and nested work before inspecting individual rows.
+    let bytes = 0;
+    const pending = [[payload, 0]];
+    while (pending.length) {
+      const [value, depth] = pending.pop();
+      // Answer image records are at depth 8, with URL/title strings one level below.
+      if (value && typeof value === "object") {
+        if (depth > 8) return limit;
+        const entries = Object.entries(value);
+        bytes += entries.length * 4 + 2;
+        if (entries.length > MAX_COLLECTION_ROWS || bytes > MAX_COLLECTION_BYTES) return limit;
+        for (const [key, child] of entries) {
+          if (["__proto__", "constructor", "prototype"].includes(key)) return invalid;
+          bytes += key.length * 6;
+          pending.push([child, depth + 1]);
+        }
+      } else {
+        bytes += typeof value === "string" ? value.length * 6 : 32;
       }
-      await removeOperation(operation);
-      debugLog("[PlumePilot] Operazione orfana rimossa perché la scheda proprietaria non esiste più.", {
-        kind: operation.kind,
-        phase: operation.phase,
-      });
-      return { accepted: true, released: true, operation: null, kind: operation.kind };
-    });
+      if (bytes > MAX_COLLECTION_BYTES) return limit;
+    }
+    let exceeded = false;
+    const boundedText = (value, length) => {
+      if (typeof value === "string" && value.length > length) exceeded = true;
+      return text(value, length);
+    };
+    const boundedList = (value, length) => {
+      if (Array.isArray(value) && value.length > length) exceeded = true;
+      return Array.isArray(value) && value.length <= length;
+    };
+    const label = row => object(row) && boundedText(row.chapter, 1500);
+    const chapter = row => label(row) &&
+      (row.section == null || boundedText(row.section, 1500)) &&
+      (row.chapterTitle == null || boundedText(row.chapterTitle, 1500));
+    const imageList = list => boundedList(list, 4) &&
+      list.every(image => object(image) && boundedText(image.url, 8192) && boundedText(image.title, 1000));
+    const validRow = kind === "tests"
+      ? row => chapter(row) && boundedList(row.questions, 200) && row.questions.length > 0 &&
+        row.questions.every(q => object(q) && boundedText(q.question, 6000) && imageList(q.images) &&
+          boundedList(q.answers, 20) && q.answers.length >= 2 &&
+          (q.correctPosition == null || (Number.isInteger(q.correctPosition) && q.correctPosition > 0 &&
+            q.correctPosition <= q.answers.length)) &&
+          q.answers.every(a => object(a) && boundedText(a.answer, 6000) && imageList(a.images)))
+      : row => chapter(row) && boundedText(row.url, 8192) && (row.cacheKey == null || boundedText(row.cacheKey, 256));
+    if (!boundedText(payload.courseTitle, 1000) || !payload[field].every(validRow) ||
+        !payload.missing.every(row => label(row) && boundedText(row.reason, 1500))) return exceeded ? limit : invalid;
+    return { payload: { courseTitle: payload.courseTitle, [field]: payload[field], missing: payload.missing } };
   }
-  async function acquire(kind, sourceTabId) {
-    return serialized(async () => {
-      let existing = await currentOperation();
-      if (existing && !(await tabExists(operationOwnerTabId(existing)))) {
-        await removeOperation(existing);
-        existing = null;
+
+  async function openBuilder(operation, payload) {
+    const jobId = crypto.randomUUID();
+    const jobKey = JOB_PREFIX + jobId;
+    const url = chrome.runtime.getURL(BUILDERS[operation.kind]) + "?job=" + jobId;
+    await saveOperation({ ...operation, phase: "opening", jobKey });
+    let tab;
+    let navigationAttempted = false;
+    try {
+      const source = await tabInfo(operation.source.tabId);
+      if (!matchesTab(source, operation.source)) throw new Error("source");
+      tab = await chrome.tabs.create({ url: "about:blank", windowId: source.windowId, openerTabId: source.id });
+      if (!Number.isInteger(tab?.id) || partition(tab) !== operation.source.partition ||
+          !await liveSource(operation.source)) throw new Error("builder-context");
+      const builder = { tabId: tab.id, partition: partition(tab), url };
+      const job = { collection: operation.kind, operationId: operation.id, startedAt: operation.startedAt,
+        builder, source: operation.source, payload,
+        cacheKeys: [...new Set((payload.materials || []).map(row => row.cacheKey).filter(Boolean))] };
+      await saveOperation({ ...operation, phase: "opening", builder, jobKey });
+      navigationAttempted = true;
+      await chrome.tabs.update(tab.id, { url });
+      // Claims use the same queue and cannot read the job before the assignment commits.
+      return await saveOperation({ ...operation, phase: "building", builder, jobKey }, { [jobKey]: job });
+    } catch {
+      if (Number.isInteger(tab?.id)) {
+        const current = await tabInfo(tab.id);
+        if (current?.url === "about:blank" || current?.url === url) {
+          try { await chrome.tabs.remove(tab.id); }
+          catch { if (navigationAttempted) return deniedOperation(); }
+        } else if (navigationAttempted) return deniedOperation();
       }
-      if (existing) return { accepted: false, operation: existing };
-      const batch = kind === "turbo" || kind === "objectives";
-      const message = kind === "turbo"
-        ? "Avvio dei test automatici…"
-        : kind === "objectives"
-          ? "Avvio del completamento degli Obiettivi…"
-          : kind === "tests"
-            ? "Avvio della raccolta dei test di autovalutazione…"
-            : kind === "materials"
-              ? "Avvio della raccolta delle dispense del corso…"
-            : `Avvio della raccolta delle dispense per il ${kind.toUpperCase()}…`;
-      const operation = { id: crypto.randomUUID(), kind, phase: batch ? "running" : "collecting", message, startedAt: Date.now(), sourceTabId };
-      await storageSet({ [OPERATION_KEY]: operation });
-      return { accepted: true, operation };
-    });
+      await clearOperation({ ...operation, jobKey }, true);
+      return { accepted: false, outcome: "builder-unavailable" };
+    }
   }
-  async function update(operationId, patch) {
-    return serialized(async () => {
-      const operation = await currentOperation();
-      if (!operation || operation.id !== operationId) return { accepted: false };
-      const updated = { ...operation, ...patch, id: operation.id };
-      await storageSet({ [OPERATION_KEY]: updated });
-      return { accepted: true, operation: updated };
-    });
-  }
-  async function release(operationId) {
-    return serialized(async () => {
-      const operation = await currentOperation();
-      if (!operation || (operationId && operation.id !== operationId)) return { accepted: false };
-      await storageRemove(OPERATION_KEY);
-      if (operation.jobKey) await storageRemove(operation.jobKey);
+
+  async function dispatchOperation(message, sender) {
+    const type = message.type;
+    const caller = await operationCaller(message, sender);
+    if (!caller) return deniedOperation();
+    const { role, source, binding, job } = caller;
+    const operation = await sessionGet(OPERATION_KEY);
+    if (type === "PEGASO_GET_OPERATION") {
+      return { accepted: role !== "builder", operation: visibleOperation(operation, caller) };
+    }
+    if (type === "PEGASO_SOURCE_PAGE_READY") {
+      if (role !== "source") return deniedOperation();
+      if (operation && operation.source.tabId === source.tabId && operation.source.partition === source.partition &&
+          !sameAcademicDocument(operation.source, source) && !operation.builder) {
+        await retireAbandoned(operation);
+      }
       return { accepted: true };
-    });
-  }
-  async function sourcePageReady(tabId, pageLoadedAt) {
-    return serialized(async () => {
-      const operation = await currentOperation();
-      if (!operation || operation.sourceTabId !== tabId) return { accepted: true, released: false };
-      if (!Number.isFinite(pageLoadedAt) || pageLoadedAt <= operation.startedAt) return { accepted: true, released: false };
-      const interruptedOnReload = operation.phase === "collecting" || ["turbo", "objectives"].includes(operation.kind);
-      if (!interruptedOnReload) return { accepted: true, released: false };
-      await storageRemove(OPERATION_KEY);
-      if (operation.jobKey) await storageRemove(operation.jobKey);
-      debugLog("[PlumePilot] Operazione interrotta rimossa dopo il ricaricamento della pagina.", {
-        kind: operation.kind,
-        phase: operation.phase,
+    }
+    if (type === "PEGASO_ACQUIRE_OPERATION") {
+      const allowed = role === "builder"
+        ? sameDocument(job.builder, binding) && !expired(job) &&
+          (job.collection === "materials" ? ["pdf", "epub"].includes(message.kind)
+            : job.collection === "tests" && message.kind === "tests")
+        : BATCH_KINDS.has(message.kind);
+      return allowed ? acquireOperation(message.kind, caller, operation) : deniedOperation();
+    }
+    if (type === "PEGASO_START_EXPORT" || type === "PEGASO_START_TEST_EXPORT") {
+      const isTests = type === "PEGASO_START_TEST_EXPORT";
+      if (role === "builder" || (!isTests && !["materials", "pdf", "epub"].includes(message.format))) return deniedOperation();
+      const kind = isTests ? "tests" : message.format;
+      const result = await acquireOperation(kind, caller, operation);
+      if (!result.accepted) return result;
+      const response = await sendToSource(source, { type: isTests ? "PEGASO_COLLECT_COURSE_TESTS" : "PEGASO_COLLECT_COURSE_MATERIALS",
+        format: kind, operationId: result.operation.id }).catch(() => null);
+      if (response?.accepted) return result;
+      // The collection may have started before its reply was lost.
+      return deniedOperation();
+    }
+    if (type === "PEGASO_CLAIM_EXPORT_JOB") {
+      if (role !== "builder" || !job.payload || expired(job) || !operation || expired(operation) ||
+          operation.id !== job.operationId || operation.jobKey !== caller.jobKey || operation.phase !== "building" ||
+          !await liveSource(source) || !matchesTab(await tabInfo(binding.tabId), binding)) return deniedOperation();
+      const { payload, ...claimed } = job;
+      await saveOperation({ ...operation, builder: binding }, {
+        [caller.jobKey]: { ...claimed, builder: binding },
       });
-      return { accepted: true, released: true, kind: operation.kind };
-    });
+      return { accepted: true, job: { ...payload, operationId: operation.id } };
+    }
+
+    if (!id(message.operationId) || operation?.id !== message.operationId) return deniedOperation();
+    const owns = role === "builder"
+      ? operation.jobKey === caller.jobKey && sameDocument(operation.builder, binding)
+      : sameDocument(operation.source, source);
+    if (!owns) return deniedOperation();
+    if (type === "PEGASO_RELEASE_OPERATION") {
+      if (role !== "builder" && (operation.builder || operation.phase === "opening" ||
+          (role === "popup" && !BATCH_KINDS.has(operation.kind)))) return deniedOperation();
+      const drop = role === "builder" && !operation.reusableJob && !["materials", "tests"].includes(job.collection);
+      return clearOperation(operation, drop);
+    }
+    if (expired(operation)) return deniedOperation();
+
+    switch (type) {
+      case "PEGASO_UPDATE_OPERATION": {
+        const patch = message.patch;
+        if (role === "popup" || !object(patch) || !text(patch.message, 1500) ||
+            !Object.keys(patch).every(key => key === "message" || key === "phase") ||
+            (role === "source" && operation.builder)) return deniedOperation();
+        const phase = Object.hasOwn(patch, "phase") ? patch.phase : operation.phase;
+        if (phase !== operation.phase &&
+            !(role === "source" && BATCH_KINDS.has(operation.kind) && operation.phase === "running" && phase === "stopping")) {
+          return deniedOperation();
+        }
+        return saveOperation({ ...operation, phase, message: patch.message });
+      }
+      case "PEGASO_OPEN_EXPORT_BUILDER": {
+        if (role !== "source" || !sameAcademicDocument(operation.source, source) || message.format !== operation.kind || !Object.hasOwn(BUILDERS, operation.kind)) return deniedOperation();
+        if (operation.phase === "building") return { accepted: true, duplicate: true };
+        if (operation.phase === "stopping") {
+          await clearOperation(operation);
+          return { accepted: false, outcome: "collection-cancelled" };
+        }
+        if (operation.phase !== "collecting") return deniedOperation();
+        const result = collectionPayload(message.payload, operation.kind);
+        if (result.payload) return openBuilder(operation, result.payload);
+        // Ownership and phase have been verified. No builder was reserved.
+        await clearOperation(operation);
+        return { accepted: false, outcome: result.reason };
+      }
+      case "PEGASO_CANCEL_EXPORT": {
+        if (role === "builder" || !Object.hasOwn(BUILDERS, operation.kind) ||
+            !["collecting", "stopping"].includes(operation.phase)) return deniedOperation();
+        if (operation.phase === "stopping") return { accepted: true, operation: operationStatus(operation) };
+        const status = await saveOperation({ ...operation, phase: "stopping",
+          message: operation.kind === "tests" ? "Interruzione della raccolta dei test…" : "Interruzione della raccolta delle dispense…" });
+        const response = await sendToSource(source, { type: "PEGASO_CANCEL_EXPORT_COLLECTION", operationId: operation.id }).catch(() => null);
+        return response?.accepted ? status : deniedOperation();
+      }
+      case "PEGASO_BEGIN_BUILD":
+      case "PEGASO_RENEW_BUILD":
+      case "PEGASO_VALIDATE_BUILD":
+      case "PEGASO_COMMIT_BUILD": {
+        if (role !== "builder" || operation.phase !== "building" || operation.published ||
+            !await liveSource(source) || !matchesTab(await tabInfo(binding.tabId), binding) ||
+            expired(operation) || expired(job)) return deniedOperation();
+        const now = Date.now();
+        const lease = operation.buildLease;
+        if (type === "PEGASO_BEGIN_BUILD") {
+          if (lease) return deniedOperation();
+          const deadline = Math.min(now + CONSTRUCTION_AGE_MS, job.startedAt + DOCUMENT_AGE_MS);
+          const buildLease = { deadline, until: Math.min(deadline, now + BUILD_LEASE_MS), renewals: 0 };
+          await sessionSet({ [OPERATION_KEY]: { ...operation, buildLease } });
+          return { accepted: true, ...buildLease, sourceTabId: source.tabId };
+        }
+        if (!lease || now >= lease.until || now >= lease.deadline) return deniedOperation();
+        if (type === "PEGASO_RENEW_BUILD") {
+          if (lease.renewals >= BUILD_RENEWALS || lease.until - now > BUILD_LEASE_MS / 2) return deniedOperation();
+          const buildLease = { ...lease, until: Math.min(lease.deadline, now + BUILD_LEASE_MS), renewals: lease.renewals + 1 };
+          await sessionSet({ [OPERATION_KEY]: { ...operation, buildLease } });
+          return { accepted: true, ...buildLease };
+        }
+        if (type === "PEGASO_COMMIT_BUILD") {
+          // A lost reply leaves publication uncertain and cannot authorize replay.
+          await sessionSet({ [OPERATION_KEY]: { ...operation, published: true } });
+          return { accepted: await liveSource(source) && matchesTab(await tabInfo(binding.tabId), binding) &&
+            Date.now() < lease.until };
+        }
+        return { accepted: true };
+      }
+      case "PEGASO_INVALIDATE_MATERIAL_CACHE": {
+        if (role !== "builder" || operation.phase !== "building" || !Array.isArray(message.cacheKeys) ||
+            message.cacheKeys.length > MAX_COLLECTION_ROWS || !message.cacheKeys.every(key => text(key, 256) && job.cacheKeys.includes(key)) ||
+            !await liveSource(source)) return deniedOperation();
+        const cacheKeys = [...new Set(message.cacheKeys)];
+        const response = await sendToSource(source, { type: "PEGASO_INVALIDATE_MATERIAL_CACHE", cacheKeys }).catch(() => null);
+        return { accepted: response?.accepted === true, invalidated: response?.accepted ? cacheKeys.length : 0 };
+      }
+      default:
+        return deniedOperation();
+    }
   }
-  function sendTabMessage(tabId, message) {
-    return new Promise((resolve, reject) => chrome.tabs.sendMessage(tabId, message, { frameId: 0 }, (response) => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(response)));
+
+  function sendTabMessage(tabId, message, target = { frameId: 0 }) {
+    return new Promise((resolve, reject) => chrome.tabs.sendMessage(tabId, message, target, (response) => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(response)));
   }
   function queryTabs() {
     return new Promise((resolve, reject) => chrome.tabs.query({}, (tabs) =>
       chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(tabs || [])));
   }
-  async function clearCommissionMemoryInTabs() {
-    const tabs = await queryTabs();
-    const results = await Promise.allSettled(
-      tabs
-        .filter((tab) => Number.isInteger(tab?.id))
-        .map((tab) => sendTabMessage(tab.id, { type: "PEGASO_CLEAR_COMMISSION_MEMORY" })),
-    );
-    await serializedCommission(async () => {
-      await storageRemove(COMMISSION_LEASE_KEY);
-      await storageRemove(COMMISSION_LEASES_KEY);
-    });
-    return {
-      accepted: true,
-      clearedTabs: results.filter((result) => result.status === "fulfilled" && result.value?.accepted).length,
-    };
-  }
-  async function startExport(message) {
-    const format = ["materials", "epub"].includes(message.format) ? message.format : "pdf";
-    if (!Number.isInteger(message.sourceTabId)) return { accepted: false, reason: "Scheda del corso non disponibile." };
-    const result = await acquire(format, message.sourceTabId);
-    if (!result.accepted) return result;
-    debugLog("[PlumePilot] Export request accepted.", {
-      operationId: result.operation.id,
-      format,
-      requestSource: typeof message.requestSource === "string" ? message.requestSource : "unknown",
-      sourceTabId: message.sourceTabId,
-    });
-    try {
-      const response = await sendTabMessage(message.sourceTabId, { type: "PEGASO_COLLECT_COURSE_MATERIALS", format, operationId: result.operation.id });
-      if (!response?.accepted) throw new Error(response?.reason || "The course collector did not accept the request.");
-      return result;
-    } catch (error) {
-      await release(result.operation.id);
-      return { accepted: false, reason: error.message };
-    }
-  }
-  async function startTestExport(message) {
-    if (!Number.isInteger(message.sourceTabId)) return { accepted: false, reason: "Scheda del corso non disponibile." };
-    const result = await acquire("tests", message.sourceTabId);
-    if (!result.accepted) return result;
-    try {
-      const response = await sendTabMessage(message.sourceTabId, {
-        type: "PEGASO_COLLECT_COURSE_TESTS",
-        operationId: result.operation.id,
-      });
-      if (!response?.accepted) throw new Error(response?.reason || "La pagina non ha accettato la raccolta dei test.");
-      return result;
-    } catch (error) {
-      await release(result.operation.id);
-      return { accepted: false, reason: error.message };
-    }
-  }
-  async function cancelExport(message) {
-    const operation = await currentOperation();
-    if (!operation || operation.id !== message.operationId) return { accepted: false, reason: "Operazione non trovata." };
-    if (!(["materials", "pdf", "epub", "tests"].includes(operation.kind)) || !["collecting", "stopping"].includes(operation.phase)) {
-      return { accepted: false, reason: "La raccolta non può più essere interrotta da questo pulsante.", operation };
-    }
-    if (operation.phase === "stopping") return { accepted: true, operation };
-    const updated = await update(operation.id, {
-      phase: "stopping",
-      message: operation.kind === "tests"
-        ? "Interruzione della raccolta dei test…"
-        : operation.kind === "materials"
-          ? "Interruzione della raccolta delle dispense…"
-          : `Interruzione della raccolta ${operation.kind.toUpperCase()}…`,
-    });
-    try {
-      const response = await sendTabMessage(operation.sourceTabId, {
-        type: "PEGASO_CANCEL_EXPORT_COLLECTION",
-        operationId: operation.id,
-      });
-      if (!response?.accepted) throw new Error(response?.reason || "La pagina del corso non ha accettato l’annullamento.");
-      return { accepted: true, operation: updated.operation };
-    } catch (error) {
-      await release(operation.id);
-      return { accepted: false, reason: error.message };
-    }
-  }
-  async function invalidateMaterialCache(message) {
-    const operation = await currentOperation();
-    if (!operation || operation.id !== message.operationId) {
-      return { accepted: false, reason: "Operazione non trovata." };
-    }
-    const cacheKeys = Array.isArray(message.cacheKeys)
-      ? [...new Set(message.cacheKeys.filter((key) => typeof key === "string"))]
-      : [];
-    if (!cacheKeys.length) return { accepted: true, invalidated: 0 };
-    const targetTabId = Number.isInteger(message.sourceTabId)
-      ? message.sourceTabId
-      : operation.sourceTabId;
-    const response = await sendTabMessage(targetTabId, {
-      type: "PEGASO_INVALIDATE_MATERIAL_CACHE",
-      cacheKeys,
-    });
-    return {
-      accepted: response?.accepted === true,
-      invalidated: cacheKeys.length,
-    };
-  }
-  async function openBuilderOnce(message) {
-    const operation = await currentOperation();
-    if (!operation || operation.id !== message.operationId || !message.payload) return { accepted: false };
-    const format = message.format === "tests"
-      ? "tests"
-      : message.format === "materials"
-        ? "materials"
-        : message.format === "epub"
-          ? "epub"
-          : "pdf";
-    if (operation.kind !== format) return { accepted: false };
-    if (operation.phase === "stopping") return { accepted: false };
 
-    if (operation.phase === "building" || operation.jobKey || Number.isInteger(operation.builderTabId)) {
-      debugLog("[PlumePilot] Duplicate export builder request ignored.", {
-        operationId: operation.id,
-        format,
-        builderTabId: operation.builderTabId || null,
-      });
-      return { accepted: true, duplicate: true, operation };
-    }
-
-    const jobId = crypto.randomUUID();
-    const storageKey = `pegasoExportJob:${jobId}`;
-    await storageSet({
-      [storageKey]: {
-        ...message.payload,
-        format,
-        operationId: operation.id,
-        courseTabId: operation.sourceTabId,
-      },
-    });
-    const builderMessage = format === "tests"
-      ? "Apertura della raccolta dei test…"
-      : format === "materials"
-        ? "Apertura dello strumento di esportazione delle dispense…"
-        : `Apertura dello strumento di creazione ${format.toUpperCase()}…`;
-    const reserved = await update(operation.id, { phase: "building", jobKey: storageKey, message: builderMessage });
-    if (!reserved.accepted) {
-      await storageRemove(storageKey);
-      return { accepted: false };
-    }
-    const builderPage = format === "tests"
-      ? "test-builder.html"
-      : format === "materials"
-        ? "materials-builder.html"
-        : `${format}-builder.html`;
-    const tab = await new Promise((resolve, reject) => chrome.tabs.create({ url: chrome.runtime.getURL(`${builderPage}?job=${jobId}`) }, (createdTab) => chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(createdTab)));
-    const finalized = await update(operation.id, {
-      phase: "building",
-      builderTabId: tab?.id,
-      message: format === "tests"
-        ? "Preparazione dei formati PDF e HTML…"
-        : format === "materials"
-          ? "Dispense pronte: scegli PDF oppure EPUB."
-          : `Creazione del ${format.toUpperCase()} del corso…`,
-    });
-    if (!finalized.accepted) {
-      await storageRemove(storageKey);
-      return { accepted: false };
-    }
-    debugLog("[PlumePilot] Export builder opened.", {
-      operationId: operation.id,
-      format,
-      builderTabId: tab?.id || null,
-    });
-    return { accepted: true, duplicate: false, operation: finalized.operation };
-  }
-  function openBuilder(message) { return serializedBuilder(() => openBuilderOnce(message)); }
   async function ensureOffscreenAudioDocument() {
     if (!chrome.offscreen?.createDocument) return false;
     if (await chrome.offscreen.hasDocument()) return true;
@@ -924,22 +1067,15 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     let action = null;
     const sourceTabId = Number.isInteger(message?.sourceTabId) ? message.sourceTabId : sender.tab?.id;
-    if (message?.type === "PEGASO_GET_OPERATION") action = reconcileOperationOwner();
-    else if (message?.type === "PEGASO_SOURCE_PAGE_READY") action = Number.isInteger(sourceTabId) ? sourcePageReady(sourceTabId, Number(message.pageLoadedAt)) : Promise.resolve({ accepted: false });
-    else if (message?.type === "PEGASO_ACQUIRE_OPERATION") action = Number.isInteger(sourceTabId) ? acquire(message.kind, sourceTabId) : Promise.resolve({ accepted: false, reason: "Scheda del corso non disponibile." });
-    else if (message?.type === "PEGASO_START_EXPORT") action = startExport({ ...message, sourceTabId });
-    else if (message?.type === "PEGASO_START_TEST_EXPORT") action = startTestExport({ ...message, sourceTabId });
-    else if (message?.type === "PEGASO_CANCEL_EXPORT") action = cancelExport(message);
-    else if (message?.type === "PEGASO_INVALIDATE_MATERIAL_CACHE") action = invalidateMaterialCache(message);
-    else if (message?.type === "PEGASO_UPDATE_OPERATION") action = update(message.operationId, message.patch || {});
-    else if (message?.type === "PEGASO_RELEASE_OPERATION") action = release(message.operationId);
-    else if (message?.type === "PEGASO_OPEN_EXPORT_BUILDER") action = openBuilder(message).catch(async (error) => { await release(message.operationId); return { accepted: false, reason: error.message }; });
-    else if (message?.type === "PEGASO_COMMISSION_CHECK_CLAIM") action = Number.isInteger(sourceTabId) ? claimCommissionCheck(sourceTabId, message.platformId) : Promise.resolve({ accepted: false, reason: "missing-tab" });
-    else if (message?.type === "PEGASO_COMMISSION_CHECK_RELEASE") action = releaseCommissionCheck(message.leaseId, message.platformId);
-    else if (message?.type === "PEGASO_COMMISSION_PAYLOAD_STORE") action = storeCommissionPayload(message);
-    else if (message?.type === "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS") action = clearCommissionMemoryInTabs();
-    else if (message?.type === "PEGASO_COURSE_THRESHOLD_CLAIM") action = claimCourseProgressThreshold(message.platformId, message.courseCode);
-    else if (message?.type === "STUDYWING_ACHIEVEMENT_CLAIM") action = claimAchievement(message.achievementId);
+    if (OPERATION_MESSAGES.has(message?.type)) {
+      serialized(() => dispatchOperation(message, sender)).then(sendResponse, () => sendResponse(deniedOperation()));
+      return true;
+    }
+    if (COMMISSION_COMMANDS.has(message?.type)) {
+      serializedCommission(() => dispatchCommission(message, sender)).then(sendResponse, () => sendResponse(deniedOperation()));
+      return true;
+    }
+    if (message?.type === "STUDYWING_ACHIEVEMENT_CLAIM") action = claimAchievement(message.achievementId);
     else if (message?.type === "STUDYWING_CHAPTER_VIDEOS_CLAIM") action = claimChapterVideoCompletion(message);
     else if (message?.type === "STUDYWING_LESSON_COMPLETION_CLAIM") action = claimLessonCompletion(message);
     else if (message?.type === "STUDYWING_PENDING_LESSONS_GET") action = pendingLessonCompletions(message.platformId, message.courseCode);
@@ -950,12 +1086,16 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     action.then(sendResponse).catch((error) => { console.error("[PlumePilot] Background operation failed:", error); sendResponse({ accepted: false, reason: error.message }); });
     return true;
   });
-  chrome.tabs.onRemoved.addListener((tabId) => {
-    releaseForTab(tabId).catch((error) => console.error("[PlumePilot] Impossibile rilasciare l’operazione della scheda chiusa:", error));
-    releaseCommissionCheckForTab(tabId).catch(() => {});
+  chrome.tabs.onRemoved.addListener((tabId, removal) => {
+    serialized(() => cleanupClosedTab(tabId)).catch(() => {});
+    retireCommissionTab(tabId, removal?.isWindowClosing).catch(() => {});
   });
-  chrome.tabs.onActivated.addListener(() => {
-    reconcileOperationOwner().catch((error) => console.error("[PlumePilot] Impossibile verificare l’operazione attiva:", error));
+  chrome.tabs.onUpdated?.addListener((tabId, changes) => {
+    if (changes.status === "loading" || changes.url || changes.discarded === true) retireCommissionTab(tabId).catch(() => {});
   });
-  reconcileOperationOwner().catch((error) => console.error(error));
+  chrome.storage.onChanged?.addListener((changes, area) => {
+    if (area === "local" && changes.commissionCheckEnabled && changes.commissionCheckEnabled.newValue !== true) {
+      serializedCommission(async () => { commissionDocuments.clear(); await signalCommissionChange(); }).catch(() => {});
+    }
+  });
 })();

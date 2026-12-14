@@ -7,7 +7,7 @@ title: "Informativa sulla privacy di PlumePilot"
 
 [English version](en/)
 
-Ultimo aggiornamento: 22 settembre 2026.
+Ultimo aggiornamento: 14 dicembre 2026.
 
 ## 1. Titolare e contatti
 
@@ -36,26 +36,17 @@ PlumePilot non richiede direttamente nome, email, matricola o dati di pagamento.
 
 ## 4. Autenticazione e richieste verso le piattaforme supportate
 
-Le piattaforme supportate utilizzano un token di sessione per autorizzare le proprie richieste. PlumePilot può rilevare temporaneamente in memoria l'header di autorizzazione già usato dalla pagina e utilizzarlo esclusivamente per comunicare tramite HTTPS con i servizi della piattaforma in uso necessari alle proprie funzioni.
+Per le funzioni che richiedono l'accesso, PlumePilot può usare l'header di autorizzazione già usato dalla pagina. Il token è tenuto in memoria nel contesto della pagina supportata e usato per richieste HTTPS rivolte al servizio della piattaforma corrente.
 
-Il token:
-
-- non viene salvato nello storage dell'estensione;
-- non viene registrato nei log;
-- non viene inviato allo sviluppatore;
-- viene perso quando il contesto della pagina viene chiuso o ricaricato.
+Il token non viene salvato nello storage dell'estensione, inserito negli export, registrato nei log o inviato allo sviluppatore. PlumePilot lo elimina quando la pagina viene chiusa o ricaricata, quando rileva un cambio di contesto o la fine della sessione, oppure dopo 15 minuti senza attività valida che ne rinnovi la conservazione. Il provider determina la validità della sessione. PlumePilot può rilevare solo i cambi di contesto e i segnali di logout o rifiuto che la pagina rende osservabili.
 
 Le richieste possono comprendere la lettura della struttura del corso, delle attività e delle fonti dei test, oltre alle operazioni di completamento di test o Obiettivi espressamente abilitate dall'utente.
 
 ## 5. Controllo della commissione
 
-Quando il controllo della commissione è abilitato, PlumePilot può:
+Se l'utente abilita il controllo della commissione, PlumePilot effettua letture periodiche esplicite del servizio esami della piattaforma da una scheda supportata con una sessione disponibile. Conserva una selezione dei campi mostrati all'utente, le istantanee necessarie a rilevare variazioni e lo stato delle notifiche. Le variazioni possono attivare badge e un avviso sonoro secondo le preferenze dell'utente.
 
-1. osservare e riutilizzare una risposta recente sugli esami già ricevuta dalla pagina della piattaforma in uso;
-2. se necessario, effettuare una richiesta HTTPS aggiuntiva allo stesso servizio della piattaforma in uso usando temporaneamente l'autorizzazione della sessione corrente;
-3. conservare localmente i campi necessari a mostrare lo stato degli esami e riconoscere eventuali variazioni.
-
-PlumePilot non modifica le informazioni degli esami presenti sulla piattaforma in uso e non le invia allo sviluppatore.
+La cronologia è separata per piattaforma e per contesto di navigazione normale, privato o contenitore dove supportato. Nel profilo ordinario e nei contenitori può sopravvivere al logout. Nello stesso contesto di navigazione può quindi restare visibile dopo un cambio di account. I record privati sono in memoria e vengono eliminati alla fine della navigazione privata o della sessione del browser. L'utente può cancellare i dati degli esami dal menu. PlumePilot non modifica i dati degli esami presso il provider né li invia allo sviluppatore.
 
 ## 6. Materiali PDF, EPUB e HTML
 
@@ -65,19 +56,11 @@ PlumePilot non carica i documenti generati su server propri o di terze parti.
 
 ## 7. Dati conservati localmente
 
-Lo storage locale del browser può contenere:
+Lo storage persistente dell'estensione nel profilo del browser può contenere preferenze, impostazioni e stato del limite autoplay, dati dei Traguardi, EXP, ricompense e registri per evitare premi duplicati. Contiene anche la cronologia commissione dei contesti non privati descritta al punto 5. Questi dati possono restare nel profilo finché l'utente non li cancella o disinstalla PlumePilot.
 
-- preferenze dell'estensione;
-- stato temporaneo delle operazioni;
-- cache necessarie a evitare richieste o completamenti duplicati;
-- impostazioni e stato del limite autoplay;
-- informazioni normalizzate sugli esami e storico delle notifiche commissione;
-- stato dei Traguardi, EXP, ricompense e registri necessari a evitare premi duplicati.
+I dati necessari a preparare un export, come riferimenti ai materiali e contenuti dei test, possono essere conservati temporaneamente nella memoria di sessione del browser riservata all'estensione. Lo stato viene rimosso dopo la conclusione o l'annullamento verificati. Se l'esito è incerto, lo stato temporaneo può restare fino alla pulizia verificabile o alla fine della sessione del browser. I file già salvati dall'utente restano nella destinazione scelta.
 
-Questi dati rimangono nel profilo del browser finché l'utente non li cancella o disinstalla PlumePilot.
-
-Durante la preparazione delle esportazioni, dati relativi ai materiali o ai test possono essere conservati temporaneamente nello storage locale dell’estensione.
-Questi dati temporanei vengono rimossi al termine o all’annullamento dell’operazione.
+PlumePilot può riutilizzare dati di sola lettura, come struttura del corso, metadati e riferimenti ai materiali, da cache volatili della pagina. Il riuso è limitato al contesto attivo e alla validità dei dati. Il ricaricamento o la chiusura della pagina e i cambi osservabili di contesto o sessione invalidano le cache pertinenti.
 
 ## 8. Destinatari e servizi esterni
 
@@ -105,7 +88,7 @@ Eventuali donazioni al progetto sono volontarie e non comportano lo sblocco di f
 
 L'utente può:
 
-- usare **Cancella dati degli esami** per rimuovere informazioni e cache della commissione;
+- usare **Cancella dati degli esami** per rimuovere cronologia, badge e dati temporanei della commissione nel contesto di navigazione corrente;
 - usare il reset dei Traguardi per rimuovere Traguardi, EXP e ricompense;
 - disinstallare PlumePilot per richiedere al browser la rimozione dello storage locale associato all’estensione.
 

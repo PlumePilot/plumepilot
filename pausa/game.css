@@ -21,3 +21,46 @@ canvas { width:100%; height:auto; display:block; touch-action:none; image-render
 :root[data-theme="dark"] button,:root[data-theme="dark"] .hud,:root[data-theme="dark"] .card,:root[data-theme="dark"] .toast { background:#282e50; color:#edf0ff; border-color:#555d88; }
 :root[data-theme="dark"] .stage,:root[data-theme="dark"] .hud { border-color:#59618c; }
 :root[data-theme="dark"] .card .primary { background:#8272ee; border-color:#8272ee; color:#fff; }
+
+:root[data-extension-theme="christmas"] {
+  --winter-page: #f4f1e8;
+  --winter-surface: #fffdf6;
+  --winter-text: #20342c;
+  --winter-line: #9db19e;
+  --winter-key: #245640;
+  --winter-action: #245640;
+  --winter-sky: #c1e0e5;
+  --winter-overlay: rgb(26 56 48 / 28%);
+  background: var(--winter-page);
+  color: var(--winter-text);
+}
+:root[data-extension-theme="christmas"][data-theme="dark"] {
+  --winter-page: #142d25;
+  --winter-surface: #203d32;
+  --winter-text: #f4f1e8;
+  --winter-line: #708d7d;
+  --winter-key: #f2d89d;
+  --winter-action: #35694f;
+  --winter-sky: #263d5e;
+  --winter-overlay: rgb(12 23 43 / 42%);
+}
+:root[data-extension-theme="christmas"] .eyebrow { color: var(--winter-key); }
+:root[data-extension-theme="christmas"] :is(button, .hud, .card) {
+  background: var(--winter-surface);
+  color: var(--winter-text);
+  border-color: var(--winter-line);
+}
+:root[data-extension-theme="christmas"] .stage {
+  background: var(--winter-sky);
+  border-color: var(--winter-line);
+}
+:root[data-extension-theme="christmas"] .overlay { background: var(--winter-overlay); }
+:root[data-extension-theme="christmas"] .card .primary {
+  background: var(--winter-action);
+  border-color: var(--winter-action);
+  color: #fff;
+}
+:root[data-extension-theme="christmas"] button:focus-visible {
+  outline: 2px solid var(--winter-key);
+  outline-offset: 3px;
+}

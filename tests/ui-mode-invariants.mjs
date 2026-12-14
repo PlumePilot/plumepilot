@@ -17,8 +17,10 @@ const themeSource = readFileSync(new URL("../theme.js", import.meta.url), "utf8"
 const stored = { visualStyle: "standard" };
 const context = vm.createContext({
   storageGet: async key => stored[key] ?? null,
+  storageGetMany: async defaults => ({ ...defaults, ...stored }),
   storageSet: async values => Object.assign(stored, values),
 });
+vm.runInContext(readFileSync(new URL("../theme-catalogue.js", import.meta.url), "utf8"), context);
 vm.runInContext(achievementsSource, context);
 vm.runInContext(
   backgroundSource.slice(
@@ -40,6 +42,12 @@ assert.equal(gamingResult.awardedExp, 25);
 assert.equal(stored.studywingAchievements.totalExp, 25);
 assert.deepEqual(Array.from(stored.studywingAchievements.claimedAchievementIds), ["create-test-collection"]);
 
+stored.extensionTheme = "christmas";
+const christmasResult = await context.claimAchievementUnlocked("discover-autoplay");
+assert.equal(christmasResult.reason, "gaming-inactive");
+assert.equal(stored.studywingAchievements.totalExp, 25);
+assert.equal(stored.visualStyle, "gaming");
+
 const panelTemplateStart = floatingMenuSource.indexOf('<section id="studywing-panel"');
 const headerStart = floatingMenuSource.indexOf('<div class="header">', panelTemplateStart);
 const tabsStart = floatingMenuSource.indexOf('<nav class="menu-tabs"', headerStart);
@@ -56,8 +64,8 @@ assert.match(themeSource, /const VISUAL_STYLE_KEY = "visualStyle";/);
 assert.match(themeSource, /document\.documentElement\.dataset\.visualStyle = visualStyle;/);
 assert.match(popupSource, /turboTestsStatus\.textContent = turbo\s*\?[^;]+: "";/s);
 assert.match(popupSource, /objectivesStatus\.textContent = objectives\s*\?[^;]+: "";/s);
-assert.match(popupSource, /testCollectionStatus\.textContent =\s*operation\?\.kind === "tests"[^;]+: "";/s);
-assert.match(popupSource, /materialsStatus\.textContent =\s*operation\?\.kind === "materials"[^;]+: "";/s);
+assert.match(popupSource, /testCollectionStatus\.textContent =\s*collectingTests[^;]+: "";/s);
+assert.match(popupSource, /materialsStatus\.textContent =\s*collectingMaterials[^;]+: "";/s);
 assert.match(popupCssSource, /html\[data-menu-size="medium"\]\s*\{[^}]+--sw-action-font-size:\s*14px;[^}]+--sw-control-font-size:\s*12px;[^}]+--sw-secondary-font-size:\s*11px;/s);
 assert.match(floatingMenuSource, /:host\(\[data-menu-size="medium"\]\) \.course-progress-options-menu summary small,[^}]+\.autoplay-options-summary,[^}]+font-size:\s*10px;/s);
 assert.match(floatingMenuSource, /:host\(\[data-menu-size="large"\]\) \.course-progress-options-menu summary,[^}]+\.autoplay-options-title,[^}]+font-size:\s*12px;/s);

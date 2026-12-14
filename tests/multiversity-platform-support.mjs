@@ -30,22 +30,16 @@ for (const origin of [
   assert.ok(interceptor.includes(origin), `missing API origin: ${origin}`);
 }
 
-assert.match(interceptor, /url\.origin === API_ORIGIN && url\.pathname === TARGET_PATH/);
-assert.match(interceptor, /payload: \{ \.\.\.lastPayload, requestId/);
-assert.match(interceptor, /platformId: PLATFORM_ID/);
+assert.match(interceptor, /const TARGET_PATH = "\/student\/exam-online\/exams-list-done"/);
+assert.match(interceptor, /platformId: PLATFORM_ID, requestId: request.id/);
 assert.match(bridge, /PEGASO_COMMISSION_PAYLOAD_STORE/);
 assert.doesNotMatch(bridge, /chrome\.storage\.local\.set\(\{\s*commissionExams:/);
-assert.match(bridge, /commissionCheckLeases/);
 assert.match(bridge, /currentPlatformCourseMap\(result\.autoplayChapterLimits\)/);
 assert.match(bridge, /platformId: PLATFORM_ID,[\s\S]+chapterKey: event\.data\.chapterKey/);
-assert.match(background, /commissionCheckLeases/);
-assert.match(background, /commissionExamsCapturedAtByPlatform/);
-assert.match(background, /function storeCommissionPayload\(message\)[\s\S]+return serializedCommission/);
+assert.match(background, /serializedCommission\(\(\) => dispatchCommission/);
 assert.match(background, /const progressKey = `\$\{platformId\}:\$\{chapterKey\}`/);
-assert.match(background, /claimCourseProgressThreshold\(platformId, courseCode\)/);
 assert.match(popup, /function courseScopedValue\(/);
 assert.match(floating, /function courseScopedValue\(/);
-assert.match(floating, /eventId: `course-threshold:\$\{PLATFORM_ID\}:\$\{courseCode\}`/);
 assert.match(background, /\*:\/\/\*\.mercatorum\.multiversity\.click\/\*/);
 assert.match(background, /\*:\/\/\*\.utsr\.multiversity\.click\/\*/);
 

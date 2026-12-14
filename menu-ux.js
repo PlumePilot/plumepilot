@@ -3,6 +3,29 @@
   const t = globalThis.PlumePilotLanguage?.translate || ((parts, ...values) => String.raw({ raw: parts }, ...values));
   const localized = globalThis.PlumePilotLanguage?.text || ((text) => text);
 
+  function courseProgressPositionLabel(position) {
+    const labels = { top: "Barra sopra", bottom: "Barra sotto", left: "Barra a sinistra", right: "Barra a destra" };
+    return localized(labels[position]);
+  }
+
+  function updateExportBlockHint(button, operation) {
+    const labels = { tests: "Raccolta dei test", materials: "Raccolta delle dispense",
+      pdf: "Preparazione del PDF", epub: "Preparazione dell’EPUB" };
+    const label = button.disabled && operation && Object.hasOwn(labels, operation.kind)
+      ? localized(labels[operation.kind]) : "";
+    const target = button.closest(".action-row, [data-menu-item]");
+    if (label) {
+      const hint = t`Non disponibile mentre è in corso: ${label}.`;
+      target.dataset.exportBlocked = "";
+      target.title = hint;
+      button.setAttribute("aria-description", hint);
+    } else if (target.hasAttribute("data-export-blocked")) {
+      delete target.dataset.exportBlocked;
+      target.removeAttribute("title");
+      button.removeAttribute("aria-description");
+    }
+  }
+
   let sharedStyles;
   function loadSharedStyles(style, url) {
     // Fetch in the content-script context rather than relying on a page-owned
@@ -149,6 +172,14 @@
     }, true);
   }
 
+  function operationProgressText(operation) {
+    const message = operation?.message;
+    // The test builder shares a kind between PDF and HTML and reports detail in its own window.
+    if (operation?.phase === "building" && (!message || message === "Creazione TESTS in corso…"))
+      return "Creazione del documento in corso…";
+    return message || "";
+  }
+
   const operationItems = { turbo: "complete-tests", objectives: "complete-objectives",
     tests: "test-collection", materials: "study-materials" };
   function applyActionLayout(root, value, operation) {
@@ -156,18 +187,89 @@
     const layout = layoutApi.normalizeLayout(value);
     const activeItem = operationItems[operation?.kind];
     for (const group of root.querySelectorAll("[data-menu-group]")) {
+      const ordered = [];
       for (const item of layout.items) {
         const node = group.querySelector(`[data-menu-item="${item.id}"]`);
         if (!node) continue;
         // A saved hidden action must never hide its cancellation control.
-        node.hidden = !item.visible && item.id !== activeItem;
-        group.append(node);
+        const hidden = !item.visible && item.id !== activeItem;
+        if (node.hidden !== hidden) node.hidden = hidden;
+        ordered.push(node);
+      }
+      let next = null;
+      for (const node of ordered.reverse()) {
+        if (node.nextElementSibling !== next) {
+          const tree = group.getRootNode();
+          const focused = tree.activeElement;
+          group.insertBefore(node, next);
+          if (node.contains(focused) && focused !== tree.activeElement) {
+            focused.focus({ preventScroll: true });
+          }
+        }
+        next = node;
       }
       const section = group.closest("[data-menu-section]");
-      section.hidden = ![...group.children].some(node => !node.hidden);
-      if (group.dataset.menuGroup === "completion" && ["turbo", "objectives"].includes(operation?.kind))
+      const hidden = ![...group.children].some(node => !node.hidden);
+      if (section.hidden !== hidden) section.hidden = hidden;
+      if (!section.open && group.dataset.menuGroup === "completion" && ["turbo", "objectives"].includes(operation?.kind))
         section.open = true;
     }
+  }
+
+  function createActionAnimations(canPlay) {
+    const playing = new Map();
+    let pendingStart = null;
+
+    function play(sprite, name = "action-six-frames") {
+      if (!canPlay() || !sprite?.isConnected) return;
+      if (sprite.classList.contains("is-playing")) {
+        sprite.classList.remove("is-playing");
+        void sprite.offsetWidth;
+      }
+      sprite.classList.add("is-playing");
+      const animation = sprite.getAnimations().find(candidate => candidate.animationName === name);
+      if (!animation) {
+        playing.delete(sprite);
+        sprite.classList.remove("is-playing");
+        return;
+      }
+      playing.set(sprite, animation);
+      const cleanup = () => {
+        if (playing.get(sprite) !== animation) return;
+        playing.delete(sprite);
+        sprite.classList.remove("is-playing");
+      };
+      animation.finished.then(cleanup, cleanup);
+    }
+
+    function expectStart(operationId, sprite, name) {
+      if (canPlay() && sprite?.isConnected) pendingStart = { operationId, sprite, name };
+    }
+
+    function cancelStart(operationId) {
+      if (pendingStart?.operationId === operationId) pendingStart = null;
+    }
+
+    function operationChanged({ oldValue, newValue }) {
+      if (!pendingStart) return;
+      const { operationId, sprite, name } = pendingStart;
+      if (newValue?.id !== operationId || newValue.phase !== "running") {
+        pendingStart = null;
+      } else if (oldValue?.id === operationId && oldValue.message !== newValue.message) {
+        // Acquisition already writes "running". The first updated status
+        // message confirms the course accepted the start.
+        pendingStart = null;
+        play(sprite, name);
+      }
+    }
+
+    function clear() {
+      pendingStart = null;
+      for (const sprite of playing.keys()) sprite.classList.remove("is-playing");
+      playing.clear();
+    }
+
+    return { play, expectStart, cancelStart, operationChanged, clear };
   }
 
   function bindLayoutEditor(list, reset, onChange) {
@@ -281,6 +383,35 @@
     return { render };
   }
 
-  globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, bindCourseNavigation,
-    bindExpansionScroll, loadSharedStyles, ensureGamingFont, applyActionLayout, bindLayoutEditor });
+  function commissionExamYear(exam) {
+    const value = typeof exam?.date_exam === "string" ? exam.date_exam.trim() : "";
+    const iso = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/.exec(value);
+    const local = /^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/.exec(value);
+    const [year, month, day] = iso ? iso.slice(1).map(Number) : local ? local.slice(1).map(Number).reverse() : [];
+    if (!year || year < 1000 || (iso && value.length > 10 && !Number.isFinite(Date.parse(value)))) return "";
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+      ? String(year) : "";
+  }
+
+  function filterCommissionYears(select, exams, allLabel, undatedLabel) {
+    const selected = select.value;
+    const years = [...new Set(exams.map(commissionExamYear))].sort().reverse();
+    const options = [["all", allLabel], ...years.map(year => [year || "undated", year || undatedLabel])];
+    if (JSON.stringify(options) !== select.dataset.options) {
+      select.replaceChildren(...options.map(([value, label]) => {
+        const option = select.ownerDocument.createElement("option");
+        option.value = value;
+        option.textContent = label;
+        return option;
+      }));
+      select.dataset.options = JSON.stringify(options);
+      select.value = options.some(([value]) => value === selected) ? selected : "all";
+    }
+    return select.value === "all" ? exams : exams.filter(exam => (commissionExamYear(exam) || "undated") === select.value);
+  }
+
+  globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, courseProgressPositionLabel, bindCourseNavigation,
+    bindExpansionScroll, loadSharedStyles, ensureGamingFont, operationProgressText, applyActionLayout, createActionAnimations,
+    bindLayoutEditor, filterCommissionYears, updateExportBlockHint });
 })();

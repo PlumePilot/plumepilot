@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PlumePilot – Assistente per Multiversity",
   "short_name": "PlumePilot",
-  "version": "2.36.0",
+  "version": "2.37.0",
   "description": "Assistente per Pegaso, Mercatorum e San Raffaele: automatizza attività, crea materiali di studio e controlla gli esami online.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -37,6 +37,7 @@
   ],
   "background": {
     "scripts": [
+      "theme-catalogue.js",
       "achievements.js",
       "commission-state.js",
       "sound-settings.js",
@@ -60,6 +61,9 @@
         "icons/icon-48.png",
         "assets/gaming/mascot-logo-light.png",
         "assets/gaming/mascot-logo-dark.png",
+        "assets/christmas/header-tree.png",
+        "assets/christmas/mascot-logo-christmas-light.webp",
+        "assets/christmas/mascot-logo-christmas-dark.webp",
         "assets/gaming/mascot-idle-light.png",
         "assets/gaming/mascot-idle-dark.png",
         "assets/gaming/action-objectives.png",
@@ -138,6 +142,7 @@
         "*://*.utsr.multiversity.click/*"
       ],
       "js": [
+        "theme-catalogue.js",
         "commission-state.js",
         "achievements.js",
         "sound-settings.js",

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PlumePilot – Assistente per Multiversity</title>
+  <script src="theme-catalogue.js"></script>
   <script src="theme.js"></script>
   <script src="commission-state.js"></script>
   <script src="achievements.js"></script>
@@ -27,17 +28,20 @@
           <span class="brand-logo-gaming"></span>
         </span>
         <div class="brand-copy">
-          <h1>PlumePilot</h1>
+          <div class="brand-title">
+            <h1>PlumePilot</h1>
+            <img class="christmas-header-tree" src="assets/christmas/header-tree.png" width="32" height="32" alt="" aria-hidden="true">
+          </div>
           <p>Assistente per Pegaso, Mercatorum e San Raffaele</p>
         </div>
         <span id="status" class="status ux-status" role="status" aria-live="polite"></span>
       </header>
 
       <nav class="popup-tabs" role="tablist" aria-label="Sezioni di PlumePilot">
-        <button id="courseTab" class="tab-button" type="button" role="tab" aria-selected="true" aria-controls="coursePanel" tabindex="0">Corso</button>
-        <button id="examsTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="examsPanel" tabindex="-1"><span>Esami</span><span id="commissionTabBadge" class="tab-badge" hidden>!</span></button>
+        <button id="courseTab" data-christmas-ornament="baubles" class="tab-button" type="button" role="tab" aria-selected="true" aria-controls="coursePanel" tabindex="0">Corso</button>
+        <button id="examsTab" data-christmas-ornament="gift" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="examsPanel" tabindex="-1"><span>Esami</span><span id="commissionTabBadge" class="tab-badge" hidden>!</span></button>
         <button id="achievementsTab" class="tab-button achievements-only" type="button" role="tab" aria-selected="false" aria-controls="achievementsPanel" tabindex="-1">Traguardi</button>
-        <button id="preferencesTab" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="preferencesPanel" tabindex="-1">Preferenze</button>
+        <button id="preferencesTab" data-christmas-ornament="star" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="preferencesPanel" tabindex="-1">Preferenze</button>
       </nav>
     </div>
 
@@ -271,18 +275,19 @@
             <span class="confirmed-exams-chevron" aria-hidden="true"></span>
           </button>
           <div id="confirmedExamsPanel" class="confirmed-exams-panel" hidden>
-            <section id="loadedPassedGroup" class="loaded-outcome-group" hidden>
-              <h3 class="loaded-outcome-heading">Superati <span id="loadedPassedCount"></span></h3>
+                <label class="ux-select-row commission-year-filter"><span>Anno</span> <select class="ux-select" data-role="commission-year"></select></label>
+            <details id="loadedPassedGroup" class="loaded-outcome-group" data-outcome="passed">
+                  <summary class="loaded-outcome-heading">Superati <span id="loadedPassedCount"></span></summary>
               <div id="loadedPassedExamList" class="commission-exam-list confirmed-exam-list"></div>
-            </section>
-            <section id="loadedFailedGroup" class="loaded-outcome-group" hidden>
-              <h3 class="loaded-outcome-heading">Non superati <span id="loadedFailedCount"></span></h3>
+            </details>
+            <details id="loadedFailedGroup" class="loaded-outcome-group" data-outcome="failed">
+                  <summary class="loaded-outcome-heading">Non superati <span id="loadedFailedCount"></span></summary>
               <div id="loadedFailedExamList" class="commission-exam-list confirmed-exam-list"></div>
-            </section>
-            <section id="loadedOtherGroup" class="loaded-outcome-group" hidden>
-              <h3 class="loaded-outcome-heading">Altri esiti <span id="loadedOtherCount"></span></h3>
+            </details>
+            <details id="loadedOtherGroup" class="loaded-outcome-group" data-outcome="other">
+                  <summary class="loaded-outcome-heading">Altri esiti <span id="loadedOtherCount"></span></summary>
               <div id="loadedOtherExamList" class="commission-exam-list confirmed-exam-list"></div>
-            </section>
+            </details>
           </div>
         </div>
 
@@ -363,8 +368,12 @@
           <div class="preference-choice-list visual-style-choice-list">
             <label><input type="radio" name="visualStyle" value="standard"> <span>Standard</span></label>
             <label><input type="radio" name="visualStyle" value="gaming"> <span>Gaming</span></label>
+            <label class="christmas-choice"><input type="radio" name="visualStyle" value="christmas">
+              <span class="christmas-choice-copy"><span>Natale</span><small>Un tocco natalizio</small></span>
+              <span class="christmas-swatches" aria-hidden="true"><i></i><i></i></span>
+            </label>
           </div>
-          <div id="visualStyleInfo" class="info-panel" hidden>Lo stile Gaming modifica solo l’aspetto delle interfacce di PlumePilot e può essere combinato con Tema Sistema, Chiaro o Scuro. Non cambia le funzioni automatiche né l’aspetto delle pagine del corso.</div>
+          <div id="visualStyleInfo" class="info-panel" hidden>Ogni stile segue il tema Sistema, Chiaro o Scuro. Ritrovi le tue ricompense quando torni a Gaming.</div>
         </fieldset>
 
         <fieldset class="preference-choice theme-choice" aria-labelledby="themePreferenceTitle">
@@ -409,7 +418,7 @@
           <div id="soundNotificationControls" class="sound-controls">
             <label for="notificationSound">Suono</label>
             <select id="notificationSound" class="ux-select" aria-label="Suono delle notifiche">
-              <option value="chirp">Cinguettio</option><option value="trumpets">Trombe</option><option value="guitar">Chitarra</option><option value="violin">Violino</option>
+              <option value="chirp">Cinguettio</option><option value="trumpets">Trombe</option><option value="guitar">Chitarra</option><option value="violin">Violino</option><option value="sleigh-bells">Campanelli</option>
             </select>
             <label for="notificationVolume">Volume <output id="notificationVolumeValue" for="notificationVolume">70%</output></label>
             <input id="notificationVolume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume delle notifiche sonore">

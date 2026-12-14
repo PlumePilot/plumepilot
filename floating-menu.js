@@ -67,23 +67,18 @@
     courseProgressThresholdEnabled: false,
     autoplayStopAt70Enabled: false,
     autoplayStopAt70BypassedCourses: {},
-    courseProgressThresholdNotified: {},
     playbackErrorRecovery: "automatic",
     soundNotificationsEnabled: false,
     notificationSound: "chirp",
     notificationVolume: 70,
     visualStyle: "standard",
     themePreference: "system",
+    extensionTheme: null,
     menuSize: "medium",
     floatingMenuEnabled: true,
     floatingMenuPosition: DEFAULT_POSITION,
     floatingMenuLayout: floatingLayoutApi.DEFAULT_LAYOUT,
     commissionCheckEnabled: false,
-    commissionExams: [],
-    commissionExamsCapturedAt: null,
-    commissionUnseenExamIds: [],
-    pegasoActiveOperation: null,
-    studywingLastNotification: null,
     studywingAchievements: null,
     gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
   };
@@ -136,7 +131,7 @@
       }
     }
   }
-  const pendingThresholdClaims = new Set();
+  const observedThresholds = new Set();
   const silentlyAcknowledgedThresholds = new Set();
 
   function courseStorageKey(courseCode) {
@@ -179,84 +174,52 @@
   }
 
   function normalizeTheme(value) {
-    return value === "light" || value === "dark" ? value : "system";
+    return globalThis.PlumePilotThemes.normalizeAppearance(value);
+  }
+
+  function activeTheme() {
+    return globalThis.PlumePilotThemes.resolve(settings, systemTheme.matches);
   }
 
   function applyTheme() {
-    const preference = normalizeTheme(settings.themePreference);
-    const theme =
-      preference === "system"
-        ? systemTheme.matches
-          ? "dark"
-          : "light"
-        : preference;
-    if (host) host.dataset.studywingTheme = theme;
-    if (progressOverlayHost) progressOverlayHost.dataset.theme = theme;
-  }
-
-  function normalizeVisualStyle(value) {
-    return value === "gaming" ? "gaming" : "standard";
+    const { id, appearance } = activeTheme();
+    if (host) {
+      host.dataset.extensionTheme = id;
+      host.dataset.studywingTheme = appearance;
+    }
+    if (progressOverlayHost) {
+      progressOverlayHost.dataset.extensionTheme = id;
+      progressOverlayHost.dataset.theme = appearance;
+    }
   }
 
   function canPlayMascotIdle() {
     return Boolean(
       ui &&
       host?.isConnected &&
-      normalizeVisualStyle(settings.visualStyle) === "gaming" &&
+      activeTheme().style === "gaming" &&
       document.visibilityState === "visible" &&
       !reducedMotion.matches &&
       !dragState,
     );
   }
 
-  function actionSprites() {
-    return ui
-      ? [
-          ui.turboSprite,
-          ui.objectivesSprite,
-          ui.testCollectionSprite,
-          ui.materialsSprite,
-        ]
-      : [];
-  }
-
-  function controlSprites() {
-    return ui
-      ? [
-          ui.autoplayControlSprite,
-          ui.playbackRecoveryControlSprite,
-          ui.commissionControlSprite,
-          ui.soundNotificationControlSprite,
-        ]
-      : [];
-  }
-
-  function animatedSprites() {
-    return [...actionSprites(), ...controlSprites()];
-  }
-
-  function playActionAnimation(sprite) {
-    if (
-      !ui ||
-      normalizeVisualStyle(settings.visualStyle) !== "gaming" ||
-      reducedMotion.matches
-    )
-      return;
-    sprite.classList.remove("is-playing");
-    void sprite.offsetWidth;
-    sprite.classList.add("is-playing");
-  }
+  const actionAnimations = menuUx.createActionAnimations(() =>
+    ui && activeTheme().style === "gaming" && !reducedMotion.matches);
 
   function scheduleMascotIdle() {
     clearTimeout(mascotIdleTimer);
     mascotIdleTimer = null;
-    if (!canPlayMascotIdle()) return;
+    if (!canPlayMascotIdle()) {
+      ui?.launcher.classList.remove("mascot-idle-playing");
+      return;
+    }
     const delay =
       MASCOT_IDLE_MIN_DELAY_MS +
       Math.random() * (MASCOT_IDLE_MAX_DELAY_MS - MASCOT_IDLE_MIN_DELAY_MS);
     mascotIdleTimer = setTimeout(() => {
       mascotIdleTimer = null;
-      if (canPlayMascotIdle()) {
+      if (canPlayMascotIdle() && !ui.launcher.matches(":hover")) {
         ui.launcher.classList.remove("mascot-idle-playing");
         void ui.launcher.offsetWidth;
         ui.launcher.classList.add("mascot-idle-playing");
@@ -266,7 +229,7 @@
   }
 
   function applyVisualStyle() {
-    const visualStyle = normalizeVisualStyle(settings.visualStyle);
+    const visualStyle = activeTheme().style;
     if (visualStyle === "gaming") menuUx.ensureGamingFont(document,
       chrome.runtime.getURL("assets/fonts/pixelify-sans-latin.ttf")).then(loaded => {
         if (loaded) placePanel();
@@ -274,10 +237,6 @@
     if (host) host.dataset.visualStyle = visualStyle;
     if (progressOverlayHost)
       progressOverlayHost.dataset.visualStyle = visualStyle;
-    if (visualStyle !== "gaming") {
-      for (const sprite of animatedSprites())
-        sprite.classList.remove("is-playing");
-    }
     applyCosmetics();
     scheduleMascotIdle();
   }
@@ -342,15 +301,6 @@
       : "bottom";
   }
 
-  function resolvedTheme() {
-    const preference = normalizeTheme(settings.themePreference);
-    return preference === "system"
-      ? systemTheme.matches
-        ? "dark"
-        : "light"
-      : preference;
-  }
-
   function currentCourseProgress() {
     const courseCode = currentCourseCode();
     const ready =
@@ -386,9 +336,8 @@
     progressOverlayHost = document.createElement("div");
     progressOverlayHost.id = PROGRESS_OVERLAY_HOST_ID;
     progressOverlayHost.dataset.plumepilotExtension = extensionId;
-    progressOverlayHost.dataset.visualStyle = normalizeVisualStyle(
-      settings.visualStyle,
-    );
+    progressOverlayHost.dataset.visualStyle = activeTheme().style;
+    applyTheme();
     const shadow = progressOverlayHost.attachShadow({ mode: "closed" });
     shadow.innerHTML = `
       <style>
@@ -624,6 +573,7 @@
           .exp-feedback.is-playing { animation: none; opacity: 0; }
         }
       </style>
+      <style data-role="shared-menu-styles"></style>
       <div class="bar" data-role="bar" data-position="bottom" hidden>
         <div class="track"><span class="fill" data-role="fill"></span></div>
         <span class="threshold" data-role="threshold" title="Soglia del 70%" hidden></span>
@@ -636,6 +586,7 @@
       </div>`;
     language?.localizeMarkup(shadow);
     hydrateShadowPlaceholders(shadow, { __PP_PIXEL_FONT__: pixelFontUrl });
+    loadMenuStyles(shadow);
     document.documentElement.appendChild(progressOverlayHost);
     applyCosmetics();
     progressOverlayUi = {
@@ -663,7 +614,6 @@
     if (!showBar && !progressOverlayUi) return;
     ensureProgressOverlay();
     if (!progressOverlayUi) return;
-    progressOverlayHost.dataset.theme = resolvedTheme();
     progressOverlayUi.bar.hidden = !showBar;
     if (showBar) {
       const position = normalizedCourseProgressPosition(
@@ -694,7 +644,7 @@
     if (progressOverlayExpTimer || !progressOverlayExpQueue.length) return;
     const progress = currentCourseProgress();
     if (
-      normalizeVisualStyle(settings.visualStyle) !== "gaming" ||
+      activeTheme().style !== "gaming" ||
       settings.courseProgressOverlayEnabled !== true ||
       !progress.ready ||
       reducedMotion.matches
@@ -739,9 +689,22 @@
 
   function queueProgressOverlayExp(value) {
     const amount = Math.max(0, Math.floor(Number(value) || 0));
-    if (!amount) return;
+    if (!amount || reducedMotion.matches) return;
     progressOverlayExpQueue.push(amount);
     scheduleProgressOverlayExp();
+  }
+
+  function clearProgressOverlayExp() {
+    clearTimeout(progressOverlayExpStartTimer);
+    clearTimeout(progressOverlayExpTimer);
+    progressOverlayExpStartTimer = null;
+    progressOverlayExpTimer = null;
+    progressOverlayExpQueue.length = 0;
+    const feedback = progressOverlayUi?.expFeedback;
+    if (feedback) {
+      feedback.classList.remove("is-playing");
+      feedback.textContent = "";
+    }
   }
 
   function showCourseThresholdToast() {
@@ -761,25 +724,16 @@
   }
 
   async function claimCourseThreshold(courseCode, silent = false) {
-    const storageKey = courseStorageKey(courseCode);
-    if (!storageKey || pendingThresholdClaims.has(storageKey)) return;
-    if (courseScopedValue(settings.courseProgressThresholdNotified, courseCode) === true) return;
-    pendingThresholdClaims.add(storageKey);
-    const response = await runtimeMessage({
-      type: "PEGASO_COURSE_THRESHOLD_CLAIM",
-      platformId: PLATFORM_ID,
-      courseCode,
-    });
-    pendingThresholdClaims.delete(storageKey);
-    if (
-      response?.accepted &&
-      !silent &&
-      settings.courseProgressThresholdEnabled === true
-    ) {
+    if (!courseStorageKey(courseCode) || observedThresholds.has(courseCode)) return;
+    observedThresholds.add(courseCode);
+    if (!silent && settings.courseProgressThresholdEnabled === true) {
       showCourseThresholdToast();
-      const soundResult = await runtimeMessage({ type: "STUDYWING_SOUND_EVENT", eventId: `course-threshold:${PLATFORM_ID}:${courseCode}` });
+      const soundResult = await runtimeMessage({ type: "STUDYWING_SOUND_EVENT", eventId: `course-threshold:${crypto.randomUUID()}` });
       if (soundResult?.achievement?.accepted) {
-        window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: soundResult.achievement }, "*");
+        const { achievement, awardedExp, newUnlockIds, levelUp, level } = soundResult.achievement;
+        window.postMessage({ type: "STUDYWING_ACHIEVEMENT_AWARDED", result: {
+          accepted: true, achievement: { id: achievement.id, title: achievement.title }, awardedExp, newUnlockIds, levelUp, level,
+        } }, "*");
       }
     }
   }
@@ -1009,7 +963,7 @@
   ) {
     if (!ui) return;
     const achievementsAvailable =
-      normalizeVisualStyle(settings.visualStyle) === "gaming";
+      activeTheme().style === "gaming";
     const selectedTab =
       requestedTab === "preferences"
         ? "preferences"
@@ -1047,7 +1001,9 @@
 
   function runtimeMessage(message) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(message, (response) => {
+      chrome.runtime.sendMessage(message.type.startsWith("PEGASO_")
+        ? { ...message, documentToken: globalThis[Symbol.for("studywing.bridge.instance")]?.operationDocument }
+        : message, (response) => {
         resolve(
           chrome.runtime.lastError
             ? { accepted: false, reason: chrome.runtime.lastError.message }
@@ -1057,13 +1013,25 @@
     });
   }
 
+  let operationRefresh = 0;
+  async function refreshOperation() {
+    if (window !== window.top) return;
+    const refresh = ++operationRefresh;
+    const response = await runtimeMessage({ type: "PEGASO_GET_OPERATION" });
+    if (refresh !== operationRefresh) return;
+    const previous = settings.pegasoActiveOperation;
+    settings.pegasoActiveOperation = response?.operation ?? null;
+    renderOperation();
+    actionAnimations.operationChanged({ oldValue: previous, newValue: settings.pegasoActiveOperation });
+  }
+
   function claimFloatingAchievement(achievementId) {
-    if (normalizeVisualStyle(settings.visualStyle) !== "gaming") return;
+    if (activeTheme().style !== "gaming") return;
     runtimeMessage({ type: "STUDYWING_ACHIEVEMENT_CLAIM", achievementId }).then(
       (result) => {
         if (
           result?.accepted &&
-          normalizeVisualStyle(settings.visualStyle) === "gaming"
+          activeTheme().style === "gaming"
         )
           showFloatingAchievementFeedback(
             t`Traguardo completato: ${localized(result.achievement.title)} · +${result.awardedExp} EXP`,
@@ -1073,7 +1041,7 @@
   }
 
   function claimEnabledGamingAchievements() {
-    if (normalizeVisualStyle(settings.visualStyle) !== "gaming") return;
+    if (activeTheme().style !== "gaming") return;
     if (settings.enabled !== false)
       claimFloatingAchievement("discover-autoplay");
     if (settings.floatingMenuEnabled === true)
@@ -1134,7 +1102,7 @@
       for (const kind of ["bar", "launcher"]) {
         const threshold =
           kind === "bar" ? set.barThreshold : set.launcherThreshold;
-        const available = unlocked.has(`${kind}:${set.id}`);
+        const available = globalThis.PlumePilotThemes.rewardAvailable(set, kind, model.state);
         const active = cosmetics[`${kind}Style`] === set.id;
         const card = document.createElement("div");
         card.className = "reward-card";
@@ -1187,6 +1155,7 @@
 
   function operationLabel(operation) {
     if (!operation) return "";
+    if (operation.phase === "building") return localized(menuUx.operationProgressText(operation));
     if (operation.kind === "turbo")
       return localized(operation.message) || t`Test automatici in esecuzione…`;
     if (operation.kind === "objectives")
@@ -1344,15 +1313,9 @@
       settings.autoplayStopAt70Enabled !== true ||
       !thresholdReached ||
       courseScopedValue(settings.autoplayStopAt70BypassedCourses, currentCode) === true;
-    const positionLabels = {
-      top: "sopra",
-      bottom: "sotto",
-      left: t`a sinistra`,
-      right: t`a destra`,
-    };
     const progressSummary = [];
     if (settings.courseProgressOverlayEnabled === true) {
-      progressSummary.push(t`Barra ${positionLabels[progressPosition]}`);
+      progressSummary.push(menuUx.courseProgressPositionLabel(progressPosition));
     }
     if (settings.courseProgressThresholdEnabled === true)
       progressSummary.push(t`avviso 70%`);
@@ -1367,13 +1330,13 @@
 
   function renderPreferences() {
     if (!ui) return;
-    const visualStyle = normalizeVisualStyle(settings.visualStyle);
+    const selection = activeTheme().id;
     const theme = normalizeTheme(settings.themePreference);
     const menuSize = normalizeMenuSize(settings.menuSize);
     const playbackRecovery =
       settings.playbackErrorRecovery === "manual" ? "manual" : "automatic";
     for (const radio of ui.visualStyleRadios)
-      radio.checked = radio.value === visualStyle;
+      radio.checked = radio.value === selection;
     for (const radio of ui.themePreferenceRadios)
       radio.checked = radio.value === theme;
     for (const radio of ui.menuSizeRadios)
@@ -1449,6 +1412,7 @@
       : t`Esporta dispense`;
     ui.materials.disabled =
       (busy && !collectingMaterials) || (collectingMaterials && stopping);
+    menuUx.updateExportBlockHint(ui.materials, collectingMaterials ? null : operation);
     ui.testCollectionLabel.textContent = collectingTests
       ? stopping
         ? t`Interruzione test…`
@@ -1456,16 +1420,18 @@
       : t`Crea raccolta test`;
     ui.testCollection.disabled =
       (busy && !collectingTests) || (collectingTests && stopping);
+    menuUx.updateExportBlockHint(ui.testCollection, collectingTests ? null : operation);
     ui.findFirstIncomplete.disabled = settings.enabled === false || busy;
-    const isExportCollection = operation?.kind === "tests" || operation?.kind === "materials";
+    const building = operation?.phase === "building";
+    const isExportCollection = !building && (operation?.kind === "tests" || operation?.kind === "materials");
     const bannerMessage = busy ? operationLabel(operation) : "";
     ui.activeOperationBanner.hidden = !busy;
     ui.activeOperationBanner.textContent = bannerMessage;
     ui.activeOperationBanner.title = isExportCollection ? bannerMessage : "";
     ui.activeOperationBanner.dataset.compact = String(isExportCollection);
-    applyFloatingMenuLayout();
+    menuUx.applyActionLayout(ui.coursePanel, settings.floatingMenuLayout, operation);
 
-    if (busy && !isExportCollection) {
+    if (busy && !isExportCollection && !building) {
       clearTimeout(feedbackTimer);
       ui.status.dataset.error = "false";
       ui.status.textContent = bannerMessage;
@@ -1580,6 +1546,22 @@
     return item;
   }
 
+  function clearCommissionAlert() {
+    clearTimeout(notificationTimer);
+    notificationTimer = null;
+    ui?.launcher.classList.remove("commission-alert");
+  }
+
+  let commissionObservation = {};
+  let commissionRefresh = 0;
+  async function refreshCommissionObservation() {
+    const refresh = ++commissionRefresh;
+    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" });
+    if (refresh !== commissionRefresh) return;
+    commissionObservation = settings.commissionCheckEnabled === true && result?.accepted === true ? result : {};
+    renderCommissionExams();
+  }
+
   function renderCommissionExams() {
     if (!ui) return;
     const commissionOnlyPage = isCommissionOnlyPage();
@@ -1589,7 +1571,7 @@
       lastCommissionOnlyPage !== commissionOnlyPage;
     const enabled = settings.commissionCheckEnabled === true;
     const achievementsEnabled =
-      normalizeVisualStyle(settings.visualStyle) === "gaming";
+      activeTheme().style === "gaming";
     ui.courseTab.hidden = false;
     ui.examsTab.hidden = false;
     ui.achievementsTab.hidden = !achievementsEnabled;
@@ -1617,12 +1599,12 @@
     lastCommissionOnlyPage = commissionOnlyPage;
 
     const unseenIds =
-      enabled && Array.isArray(settings.commissionUnseenExamIds)
-        ? settings.commissionUnseenExamIds.map(normalizeCommissionUnseenId).filter(Boolean)
+      enabled && Array.isArray(commissionObservation.commissionUnseenExamIds)
+        ? commissionObservation.commissionUnseenExamIds.map(normalizeCommissionUnseenId).filter(Boolean)
         : [];
     const unseenSet = new Set(unseenIds);
-    const allExams = Array.isArray(settings.commissionExams)
-      ? settings.commissionExams
+    const allExams = Array.isArray(commissionObservation.commissionExams)
+      ? commissionObservation.commissionExams
       : [];
     ui.notificationBadge.hidden = unseenIds.length === 0;
     ui.notificationBadge.dataset.overflow = String(unseenIds.length > 9);
@@ -1632,7 +1614,7 @@
       unseenIds.length > 9 ? "9+" : String(unseenIds.length || "!");
 
     const unseenAlertSignature = JSON.stringify(
-      unseenIds.map((examKey) => {
+      [...unseenSet].sort().map((examKey) => {
         const exam = allExams.find(
           (candidate) => commissionExamKey(candidate) === examKey,
         );
@@ -1646,19 +1628,15 @@
     );
     if (
       unseenIds.length > 0 &&
-      unseenAlertSignature !== lastUnseenAlertSignature
+      unseenAlertSignature !== lastUnseenAlertSignature &&
+      !reducedMotion.matches
     ) {
-      clearTimeout(notificationTimer);
-      ui.launcher.classList.remove("commission-alert");
+      clearCommissionAlert();
       void ui.launcher.offsetWidth;
       ui.launcher.classList.add("commission-alert");
-      notificationTimer = setTimeout(
-        () => ui?.launcher.classList.remove("commission-alert"),
-        2300,
-      );
+      notificationTimer = setTimeout(clearCommissionAlert, 2300);
     }
-    if (unseenIds.length === 0)
-      ui.launcher.classList.remove("commission-alert");
+    if (unseenIds.length === 0) clearCommissionAlert();
     lastUnseenAlertSignature = unseenAlertSignature;
 
     ui.commissionList.replaceChildren();
@@ -1669,13 +1647,14 @@
       (exam) => !commissionStates.isLoadedExam(exam),
     );
     const loadedExams = allExams.filter(commissionStates.isLoadedExam);
-    const passedExams = loadedExams.filter(
+    const filteredExams = menuUx.filterCommissionYears(ui.commissionYear, loadedExams, t`Tutti gli anni`, t`Data non disponibile`);
+    const passedExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "passed",
     );
-    const failedExams = loadedExams.filter(
+    const failedExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "failed",
     );
-    const otherExams = loadedExams.filter(
+    const otherExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "other",
     );
     sortCommissionExams(openExams, unseenSet);
@@ -1683,7 +1662,7 @@
       sortCommissionExams(group, unseenSet);
 
     ui.commissionEmpty.hidden = openExams.length > 0;
-    ui.commissionEmpty.textContent = settings.commissionExamsCapturedAt
+    ui.commissionEmpty.textContent = commissionObservation.commissionExamsCapturedAt
       ? t`Nessun esame in attesa o ancora da confermare.`
       : t`Nessun esame da mostrare. Il controllo partirà quando la piattaforma renderà disponibile la sessione autenticata.`;
     for (const exam of openExams) {
@@ -1711,8 +1690,11 @@
       [failedExams, ui.loadedFailedGroup, ui.loadedFailedCount],
       [otherExams, ui.loadedOtherGroup, ui.loadedOtherCount],
     ]) {
-      section.hidden = group.length === 0;
-      count.textContent = `(${group.length})`;
+      const outcome = section.dataset.outcome;
+      const unread = loadedExams.filter(exam =>
+        commissionStates.loadedOutcome(exam) === outcome && unseenSet.has(commissionExamKey(exam))
+      ).length;
+      count.textContent = `(${group.length})${unread ? t` · ${unread} da leggere` : ""}`;
     }
     if (!loadedExams.length) {
       ui.confirmedToggle.setAttribute("aria-expanded", "false");
@@ -1720,18 +1702,20 @@
     }
   }
 
-  function markCommissionNotificationsSeen() {
+  async function markCommissionNotificationsSeen() {
     if (
-      !Array.isArray(settings.commissionUnseenExamIds) ||
-      !settings.commissionUnseenExamIds.length
+      !Array.isArray(commissionObservation.commissionUnseenExamIds) ||
+      !commissionObservation.commissionUnseenExamIds.length
     )
       return;
-    writeSetting("commissionUnseenExamIds", []);
+    await runtimeMessage({ type: "PEGASO_COMMISSION_MARK_SEEN" });
+    refreshCommissionObservation();
   }
 
   function closePanel() {
     if (!ui || ui.panel.hidden) return;
     ui.panel.hidden = true;
+    actionAnimations.clear();
     hideAchievementFeedback();
     ui.launcher.setAttribute("aria-expanded", "false");
     ui.launcher.title = t`Clicca per aprire PlumePilot · Trascina per spostare`;
@@ -1937,6 +1921,7 @@
       if (acknowledge) claimFloatingAchievement("open-floating-menu");
       requestChapterLimitStatus();
       requestCourseProgressStatus();
+      refreshCommissionObservation();
       placePanel();
       if (acknowledge && activeMenuTab === "exams") markCommissionNotificationsSeen();
       ui.close.focus();
@@ -1944,6 +1929,7 @@
   }
 
   async function toggleTurboTests() {
+    const sprite = ui.turboSprite;
     const operation = settings.pegasoActiveOperation;
     const stopping = operation?.kind === "turbo";
 
@@ -1982,7 +1968,7 @@
       return;
     }
 
-    playActionAnimation(ui.turboSprite);
+    actionAnimations.expectStart(acquired.operation.id, sprite);
     window.postMessage(
       {
         type: "PEGASO_TURBO_TESTS_COMMAND",
@@ -1994,6 +1980,7 @@
   }
 
   async function toggleObjectives() {
+    const sprite = ui.objectivesSprite;
     const operation = settings.pegasoActiveOperation;
     const stopping = operation?.kind === "objectives";
     if (stopping) {
@@ -2030,7 +2017,7 @@
       }
       return;
     }
-    playActionAnimation(ui.objectivesSprite);
+    actionAnimations.expectStart(acquired.operation.id, sprite, "objectives-arrow");
     window.postMessage(
       {
         type: "PEGASO_OBJECTIVES_COMMAND",
@@ -2042,6 +2029,7 @@
   }
 
   async function toggleTestExport() {
+    const sprite = ui.testCollectionSprite;
     const operation = settings.pegasoActiveOperation;
     const collecting =
       operation?.kind === "tests" && operation.phase === "collecting";
@@ -2069,11 +2057,12 @@
         );
       }
     } else {
-      playActionAnimation(ui.testCollectionSprite);
+      actionAnimations.play(sprite);
     }
   }
 
   async function startMaterialsExport() {
+    const sprite = ui.materialsSprite;
     setFeedback(t`Avvio della raccolta delle dispense…`);
     ui.materials.disabled = true;
     const response = await runtimeMessage({
@@ -2093,7 +2082,7 @@
         );
       }
     } else {
-      playActionAnimation(ui.materialsSprite);
+      actionAnimations.play(sprite);
     }
   }
 
@@ -2129,6 +2118,13 @@
     if (!ui?.coursePanel) return;
     menuUx.applyActionLayout(ui.coursePanel, settings.floatingMenuLayout, settings.pegasoActiveOperation);
     ui.layoutEditor?.render(settings.floatingMenuLayout);
+  }
+
+  function loadMenuStyles(shadow) {
+    return menuUx.loadSharedStyles(shadow.querySelector('[data-role="shared-menu-styles"]'),
+      chrome.runtime.getURL("menu-ux.css")).catch(error => {
+        console.warn("[PlumePilot] Shared menu styles could not be loaded", error);
+      });
   }
 
   function createMenu() {
@@ -2207,6 +2203,9 @@
           font-display: swap;
         }
         :host {
+          --sw-xmas-header-tree: url("__PP_XMAS_HEADER_TREE__");
+          --sw-xmas-mascot-light: url("__PP_XMAS_MASCOT_LIGHT__");
+          --sw-xmas-mascot-dark: url("__PP_XMAS_MASCOT_DARK__");
           --sw-text: #1f2937;
           --sw-panel: #ffffff;
           --sw-border: #d9d1ed;
@@ -3911,15 +3910,16 @@
             <div class="subtitle" data-role="platform-subtitle"></div>
             <div class="state" data-role="state"></div>
           </div>
+          <span class="christmas-header-tree" aria-hidden="true"></span>
           <button class="close" type="button" aria-label="Riduci il menu" title="Riduci">−</button>
         </div>
         <nav class="menu-tabs" data-count="4" role="tablist" aria-label="Sezioni del menu PlumePilot">
-          <button id="studywing-course-tab" class="menu-tab" data-tab="course" type="button" role="tab" aria-selected="true" aria-controls="studywing-course-panel">Corso</button>
-          <button id="studywing-exams-tab" class="menu-tab" data-tab="exams" type="button" role="tab" aria-selected="false" aria-controls="studywing-exams-panel" tabindex="-1">
+          <button id="studywing-course-tab" data-christmas-ornament="baubles" class="menu-tab" data-tab="course" type="button" role="tab" aria-selected="true" aria-controls="studywing-course-panel">Corso</button>
+          <button id="studywing-exams-tab" data-christmas-ornament="gift" class="menu-tab" data-tab="exams" type="button" role="tab" aria-selected="false" aria-controls="studywing-exams-panel" tabindex="-1">
             <span>Esami</span><span class="menu-tab-badge" data-role="exams-tab-badge" hidden>!</span>
           </button>
           <button id="studywing-achievements-tab" class="menu-tab" data-tab="achievements" type="button" role="tab" aria-selected="false" aria-controls="studywing-achievements-panel" tabindex="-1">Traguardi</button>
-          <button id="studywing-preferences-tab" class="menu-tab" data-tab="preferences" type="button" role="tab" aria-selected="false" aria-controls="studywing-preferences-panel" tabindex="-1">Preferenze</button>
+          <button id="studywing-preferences-tab" data-christmas-ornament="star" class="menu-tab" data-tab="preferences" type="button" role="tab" aria-selected="false" aria-controls="studywing-preferences-panel" tabindex="-1">Preferenze</button>
         </nav>
         <button class="ux-operation-banner" data-role="active-operation-banner" type="button" hidden></button>
         <div class="body">
@@ -4029,18 +4029,19 @@
                 <span class="confirmed-chevron" aria-hidden="true"></span>
               </button>
               <div id="studywing-confirmed-exams" class="confirmed-panel" hidden>
-                <section class="loaded-outcome-group" data-role="loaded-passed-group" hidden>
-                  <h3 class="loaded-outcome-heading">Superati <span data-role="loaded-passed-count"></span></h3>
+                <label class="ux-select-row commission-year-filter"><span>Anno</span> <select class="ux-select" data-role="commission-year"></select></label>
+                <details class="loaded-outcome-group" data-role="loaded-passed-group" data-outcome="passed">
+                  <summary class="loaded-outcome-heading">Superati <span data-role="loaded-passed-count"></span></summary>
                   <div class="commission-list confirmed-list" data-role="loaded-passed-list"></div>
-                </section>
-                <section class="loaded-outcome-group" data-role="loaded-failed-group" hidden>
-                  <h3 class="loaded-outcome-heading">Non superati <span data-role="loaded-failed-count"></span></h3>
+                </details>
+                <details class="loaded-outcome-group" data-role="loaded-failed-group" data-outcome="failed">
+                  <summary class="loaded-outcome-heading">Non superati <span data-role="loaded-failed-count"></span></summary>
                   <div class="commission-list confirmed-list" data-role="loaded-failed-list"></div>
-                </section>
-                <section class="loaded-outcome-group" data-role="loaded-other-group" hidden>
-                  <h3 class="loaded-outcome-heading">Altri esiti <span data-role="loaded-other-count"></span></h3>
+                </details>
+                <details class="loaded-outcome-group" data-role="loaded-other-group" data-outcome="other">
+                  <summary class="loaded-outcome-heading">Altri esiti <span data-role="loaded-other-count"></span></summary>
                   <div class="commission-list confirmed-list" data-role="loaded-other-list"></div>
-                </section>
+                </details>
               </div>
               <p class="commission-note">L’elenco principale mostra gli esami il cui esito non è ancora stato caricato dalla piattaforma.</p>
               </div>
@@ -4075,8 +4076,12 @@
                 <div class="preference-options" data-columns="2">
                   <label><input type="radio" name="studywing-visual-style" value="standard"> <span>Standard</span></label>
                   <label><input type="radio" name="studywing-visual-style" value="gaming"> <span>Gaming</span></label>
+                  <label class="christmas-choice"><input type="radio" name="studywing-visual-style" value="christmas">
+                    <span class="christmas-choice-copy"><span>Natale</span><small>Un tocco natalizio</small></span>
+                    <span class="christmas-swatches" aria-hidden="true"><i></i><i></i></span>
+                  </label>
                 </div>
-                <p class="preference-hint">Lo stile Gaming è solo estetico e può essere combinato con ogni tema.</p>
+                <p class="preference-hint">Ogni stile segue il tema Sistema, Chiaro o Scuro. Ritrovi le tue ricompense quando torni a Gaming.</p>
               </fieldset>
               <fieldset class="preference-group" aria-labelledby="studywing-floating-theme-heading">
                 <div id="studywing-floating-theme-heading" class="preference-group-heading">Tema</div>
@@ -4106,7 +4111,7 @@
               <fieldset class="preference-group" aria-labelledby="studywing-floating-sound-heading">
                 <label id="studywing-floating-sound-heading" class="preference-group-heading gaming-control-row sound-heading"><span>Notifiche sonore</span><span class="gaming-control-sprite sound-notification-control-sprite" data-role="sound-notification-control-sprite" aria-hidden="true"></span><input data-setting="sound-notifications-enabled" type="checkbox"></label>
                 <div class="preference-options sound-options" data-role="sound-controls">
-                  <label><span>Suono</span><select class="ux-select" data-setting="notification-sound" aria-label="Suono delle notifiche"><option value="chirp">Cinguettio</option><option value="trumpets">Trombe</option><option value="guitar">Chitarra</option><option value="violin">Violino</option></select></label>
+                  <label><span>Suono</span><select class="ux-select" data-setting="notification-sound" aria-label="Suono delle notifiche"><option value="chirp">Cinguettio</option><option value="trumpets">Trombe</option><option value="guitar">Chitarra</option><option value="violin">Violino</option><option value="sleigh-bells">Campanelli</option></select></label>
                   <label><span>Volume <output data-role="notification-volume-value">70%</output></span><input data-setting="notification-volume" type="range" min="0" max="100" step="1" value="70" aria-label="Volume delle notifiche sonore"></label>
                   <button class="bookmark-action" data-action="preview-notification-sound" type="button">Ascolta anteprima</button>
                 </div>
@@ -4147,6 +4152,9 @@
       __PP_MASCOT_IDLE_DARK__: mascotIdleDarkUrl,
       __PP_MASCOT_LOGO_LIGHT__: mascotLogoLightUrl,
       __PP_MASCOT_LOGO_DARK__: mascotLogoDarkUrl,
+      __PP_XMAS_HEADER_TREE__: chrome.runtime.getURL("assets/christmas/header-tree.png"),
+      __PP_XMAS_MASCOT_LIGHT__: chrome.runtime.getURL("assets/christmas/mascot-logo-christmas-light.webp"),
+      __PP_XMAS_MASCOT_DARK__: chrome.runtime.getURL("assets/christmas/mascot-logo-christmas-dark.webp"),
       __PP_PROGRESS_FRAME_LEFT__: progressFrameLeftUrl,
       __PP_PROGRESS_FRAME_RIGHT__: progressFrameRightUrl,
       __PP_PROGRESS_FRAME_CENTER__: progressFrameCenterUrl,
@@ -4168,10 +4176,7 @@
     });
     shadow.querySelector('[data-role="platform-subtitle"]').textContent = t`Assistente per ${PLATFORM_NAME}`;
 
-    menuUx.loadSharedStyles(shadow.querySelector('[data-role="shared-menu-styles"]'),
-      chrome.runtime.getURL("menu-ux.css")).then(() => placePanel()).catch(error => {
-        console.warn("[PlumePilot] Shared menu styles could not be loaded", error);
-      });
+    loadMenuStyles(shadow).then(placePanel);
     document.documentElement.appendChild(host);
     ui = {
       body: shadow.querySelector(".body"),
@@ -4357,6 +4362,7 @@
       ),
       commissionEmpty: shadow.querySelector('[data-role="commission-empty"]'),
       commissionList: shadow.querySelector('[data-role="commission-list"]'),
+      commissionYear: shadow.querySelector('[data-role="commission-year"]'),
       confirmedToggle: shadow.querySelector('[data-action="toggle-confirmed"]'),
       confirmedLabel: shadow.querySelector('[data-role="confirmed-label"]'),
       confirmedPanel: shadow.querySelector("#studywing-confirmed-exams"),
@@ -4423,15 +4429,12 @@
     ui.launcher.addEventListener("pointermove", moveLauncher);
     ui.launcher.addEventListener("pointerup", endLauncherDrag);
     ui.launcher.addEventListener("pointercancel", endLauncherDrag);
-    ui.launcher.addEventListener("animationend", (event) => {
+    const finishMascotIdle = (event) => {
       if (event.animationName === "mascot-idle")
-        ui.launcher.classList.remove("mascot-idle-playing");
-    });
-    for (const sprite of animatedSprites()) {
-      sprite.addEventListener("animationend", () =>
-        sprite.classList.remove("is-playing"),
-      );
-    }
+        event.currentTarget.classList.remove("mascot-idle-playing");
+    };
+    ui.launcher.addEventListener("animationend", finishMascotIdle);
+    ui.launcher.addEventListener("animationcancel", finishMascotIdle);
     ui.close.addEventListener("click", () => {
       closePanel();
       ui.launcher.focus();
@@ -4449,7 +4452,6 @@
     ui.dismissLastNotification.addEventListener("click", () => {
       lastNotification = null;
       ui.lastNotification.dataset.expanded = "false";
-      writeSetting("studywingLastNotification", null);
       renderLastNotification();
     });
     const menuTabs = [
@@ -4480,6 +4482,7 @@
         selectMenuTab(availableTabs[nextIndex].dataset.tab, { focus: true });
       });
     }
+    ui.commissionYear.addEventListener("change", renderCommissionExams);
     ui.confirmedToggle.addEventListener("click", () => {
       const expanded =
         ui.confirmedToggle.getAttribute("aria-expanded") !== "true";
@@ -4492,27 +4495,25 @@
       const status = shadow.querySelector('[data-role="clear-commission-status"]');
       button.disabled = true;
       status.textContent = t`Cancellazione in corso…`;
-      await runtimeMessage({ type: "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS" });
-      chrome.storage.local.remove([
-        "commissionExams", "commissionExamsCapturedAt", "commissionExamsCapturedAtByPlatform",
-        "commissionExamSnapshots", "commissionExamTrackingInitialized", "commissionExamTrackingInitializedByPlatform",
-        "commissionUnseenExamIds", "commissionCheckLease", "commissionCheckLeases",
-      ], () => {
-        status.textContent = chrome.runtime.lastError ? t`Non è stato possibile cancellare i dati. Riprova.`
-          : t`Dati e cache temporanea degli esami cancellati.`;
-        button.disabled = false;
-      });
+      const result = await runtimeMessage({ type: "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS" });
+      status.textContent = result?.accepted === true ? t`Dati e cache temporanea degli esami cancellati.`
+        : t`Non è stato possibile cancellare i dati. Riprova.`;
+      button.disabled = false;
+      refreshCommissionObservation();
     });
     ui.commissionEnabled.addEventListener("change", () => {
       writeSetting("commissionCheckEnabled", ui.commissionEnabled.checked);
       if (!ui.commissionEnabled.checked) return;
-      playActionAnimation(ui.commissionControlSprite);
+      actionAnimations.play(ui.commissionControlSprite);
       claimFloatingAchievement("enable-commission-check");
     });
     for (const radio of ui.visualStyleRadios)
       radio.addEventListener("change", () => {
-        if (radio.checked)
-          writeSetting("visualStyle", normalizeVisualStyle(radio.value));
+        if (!radio.checked) return;
+        const preferences = globalThis.PlumePilotThemes.selectionPreferences(radio.value);
+        if (preferences) chrome.storage.local.set(preferences, () => {
+          if (chrome.runtime.lastError) renderPreferences();
+        });
       });
     for (const radio of ui.themePreferenceRadios)
       radio.addEventListener("change", () => {
@@ -4531,11 +4532,11 @@
           "playbackErrorRecovery",
           radio.value === "manual" ? "manual" : "automatic",
         );
-        playActionAnimation(ui.playbackRecoveryControlSprite);
+        actionAnimations.play(ui.playbackRecoveryControlSprite);
       });
     ui.soundNotificationsEnabled.addEventListener("change", () => {
       writeSetting("soundNotificationsEnabled", ui.soundNotificationsEnabled.checked);
-      if (ui.soundNotificationsEnabled.checked) playActionAnimation(ui.soundNotificationControlSprite);
+      if (ui.soundNotificationsEnabled.checked) actionAnimations.play(ui.soundNotificationControlSprite);
     });
     ui.notificationSound.addEventListener("change", () => writeSetting("notificationSound", soundApi.normalizeSound(ui.notificationSound.value)));
     ui.notificationVolume.addEventListener("input", () => {
@@ -4554,7 +4555,7 @@
     });
     ui.enabled.addEventListener("change", () => {
       writeSetting("enabled", ui.enabled.checked);
-      if (ui.enabled.checked) playActionAnimation(ui.autoplayControlSprite);
+      if (ui.enabled.checked) actionAnimations.play(ui.autoplayControlSprite);
       if (ui.enabled.checked) claimFloatingAchievement("discover-autoplay");
     });
     menuUx.bindExpansionScroll(shadow, ui.body, placePanel);
@@ -4747,9 +4748,10 @@
   }
 
   function removeMenu() {
+    actionAnimations.clear();
     hideAchievementFeedback();
     clearTimeout(feedbackTimer);
-    clearTimeout(notificationTimer);
+    clearCommissionAlert();
     clearTimeout(mascotIdleTimer);
     mascotIdleTimer = null;
     dragState = null;
@@ -4844,16 +4846,28 @@
       if (result?.accepted === true) queueProgressOverlayExp(result.awardedExp);
       return;
     }
+    if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") {
+      lastNotification = null;
+      observedThresholds.clear();
+      silentlyAcknowledgedThresholds.clear();
+      commissionObservation = {};
+      commissionRefresh++;
+      courseProgressStatus = null;
+      renderLastNotification();
+      renderCommissionExams();
+      renderCourseProgress();
+      return;
+    }
     if (event.data.type === "STUDYWING_NOTIFICATION_UPDATED") {
       const notification = event.data.notification || null;
-      const message = String(notification?.message || "").trim();
+      const message = typeof notification?.message === "string" ? notification.message.slice(0, 1200).trim() : "";
       if (!message) return;
       lastNotification = {
         message,
         level: ["success", "warning", "error"].includes(notification.level)
           ? notification.level
           : "info",
-        createdAt: Number(notification.createdAt) || Date.now(),
+        createdAt: Date.now(),
       };
       renderLastNotification();
       return;
@@ -4910,16 +4924,20 @@
     }
     if (changes.floatingMenuEnabled || changes.commissionCheckEnabled)
       scheduleVisibilityCheck();
-    if (changes.visualStyle) {
+    const themeSelectionChanged = changes.visualStyle || changes.extensionTheme;
+    if (themeSelectionChanged || changes.themePreference) actionAnimations.clear();
+    if (themeSelectionChanged) {
+      clearCommissionAlert();
+      clearProgressOverlayExp();
       hideAchievementFeedback();
       applyVisualStyle();
       claimEnabledGamingAchievements();
     }
-    if (changes.themePreference) applyTheme();
+    if (themeSelectionChanged || changes.themePreference || changes.studywingAchievements) applyTheme();
     if (changes.pegasoContinuousFullscreen) renderContinuousFullscreen();
     if (changes.menuSize) applyMenuSize();
     if (
-      changes.visualStyle ||
+      themeSelectionChanged ||
       changes.themePreference ||
       changes.menuSize ||
       changes.playbackErrorRecovery ||
@@ -4928,7 +4946,7 @@
       changes.notificationVolume
     )
       renderPreferences();
-    if (changes.visualStyle) renderCommissionExams();
+    if (themeSelectionChanged) renderCommissionExams();
     if (changes.studywingAchievements) renderAchievements();
     if (changes.gamingCosmetics) {
       applyCosmetics();
@@ -4967,18 +4985,8 @@
       renderSettings();
       renderCourseProgress();
     }
-    if (changes.pegasoActiveOperation) renderOperation();
-    if (changes.studywingLastNotification) {
-      lastNotification = settings.studywingLastNotification || null;
-      renderLastNotification();
-    }
-    if (
-      changes.commissionCheckEnabled ||
-      changes.commissionExams ||
-      changes.commissionUnseenExamIds ||
-      changes.commissionExamsCapturedAt
-    )
-      renderCommissionExams();
+    if (changes.pegasoOperationChanged) refreshOperation();
+    if (changes.commissionCheckEnabled || changes.commissionObservationChanged) refreshCommissionObservation();
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -5025,21 +5033,24 @@
 
   chrome.storage.local.get(defaults, async (result) => {
     settings = { ...defaults, ...result };
+    refreshOperation();
     await refreshLanguage?.();
-    lastNotification = settings.studywingLastNotification || null;
     applyVisibility();
     renderCourseProgress();
     requestCourseProgressStatus();
   });
 
   systemTheme.addEventListener("change", () => {
-    if (normalizeTheme(settings.themePreference) === "system") applyTheme();
+    if (normalizeTheme(settings.themePreference) === "system") {
+      actionAnimations.clear();
+      applyTheme();
+    }
   });
   reducedMotion.addEventListener("change", () => {
     if (reducedMotion.matches) {
-      ui?.launcher.classList.remove("mascot-idle-playing");
-      for (const sprite of animatedSprites())
-        sprite.classList.remove("is-playing");
+      actionAnimations.clear();
+      clearCommissionAlert();
+      clearProgressOverlayExp();
     }
     scheduleMascotIdle();
   });

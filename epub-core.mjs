@@ -1,4 +1,5 @@
 import * as pdfjsLib from "./vendor/pdf.mjs";
+import { ParserCleanupError, ParserSession } from "./epub-pdf-session.mjs";
 
 import { inkBands, intersectsBand, inkIsCovered, refineInkBands } from "./epub-regions.mjs";
 import { hasUnsupportedMathText, wrapMathText } from "./epub-math.mjs";
@@ -12,11 +13,6 @@ const STUDYWING_DEBUG = false;
 const debugLog = (...values) => {
   if (STUDYWING_DEBUG) console.info(...values);
 };
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  "./vendor/pdf.worker.mjs",
-  import.meta.url,
-).href;
 
 const PDF_DOWNLOAD_TIMEOUT_MS = 30000;
 const PDF_DOWNLOAD_RETRY_DELAYS_MS = [1000, 2500];
@@ -1054,17 +1050,12 @@ function chooseCanvasFormat(canvas) {
     : { extension: "png", mediaType: "image/png", quality: undefined };
 }
 
-function canvasBytes(canvas, mediaType, quality) {
-  return new Promise((resolve, reject) =>
-    canvas.toBlob(
-      async (blob) =>
-        blob
-          ? resolve(new Uint8Array(await blob.arrayBuffer()))
-          : reject(new Error(t`Impossibile convertire l’immagine di una pagina.`)),
-      mediaType,
-      quality,
-    ),
+async function canvasBytes(canvas, mediaType, quality) {
+  const blob = await new Promise(resolve =>
+    canvas.toBlob(resolve, mediaType, quality),
   );
+  if (!blob) throw new Error(t`Impossibile convertire l’immagine di una pagina.`);
+  return new Uint8Array(await blob.arrayBuffer());
 }
 
 async function encodeCanvas(canvas) {
@@ -1088,6 +1079,7 @@ async function renderPage(page, canvas, viewport, signal) {
   signal?.addEventListener("abort", cancel, { once: true });
 
   try {
+    if (signal?.aborted) cancel();
     await task.promise;
     throwIfAborted(signal);
   } catch (error) {
@@ -1626,9 +1618,9 @@ async function convertMaterial(
   chapterIndex,
   materialCount,
   onProgress,
-  { signal, regionalPreservation = false, diagnostics } = {},
+  { signal, regionalPreservation = false, diagnostics, readPdf } = {},
 ) {
-  const bytes = await fetchPdfWithRetry(material.url, globalThis.fetch, {
+  const bytes = readPdf ? (await readPdf(material.url)).bytes : await fetchPdfWithRetry(material.url, globalThis.fetch, {
     signal,
     onRetry: (attempt, total) =>
       onProgress({
@@ -1641,29 +1633,9 @@ async function convertMaterial(
         details: t`Dispensa ${chapterIndex} di ${materialCount}`,
       }),
   });
-  let loadingTask = null;
-  let pdf = null;
-  let destroyPromise = null;
-
-  function destroyActivePdf() {
-    if (destroyPromise) return;
-    const target = pdf || loadingTask;
-    if (!target) return;
-    destroyPromise = Promise.resolve(target.destroy()).catch(() => {});
-  }
-
+  const session = new ParserSession(signal);
   try {
-    throwIfAborted(signal);
-    loadingTask = pdfjsLib.getDocument({
-      data: bytes,
-      isEvalSupported: false,
-      standardFontDataUrl: new URL(
-        "./vendor/standard_fonts/",
-        import.meta.url,
-      ).href,
-    });
-    signal?.addEventListener("abort", destroyActivePdf, { once: true });
-    pdf = await loadingTask.promise;
+    const pdf = await session.load(pdfjsLib, bytes);
     if (!pdf.numPages) throw new Error("Il PDF non contiene pagine");
 
     const images = [];
@@ -1685,7 +1657,7 @@ async function convertMaterial(
           t`pagina ${pageNumber} di ${pdf.numPages}`,
       });
 
-      const page = await pdf.getPage(pageNumber);
+      const page = session.page(pdfjsLib, await session.run(() => pdf.getPage(pageNumber)));
       try {
         const content = await page.getTextContent();
         const classification = await pageNeedsVisual(page, content);
@@ -1773,18 +1745,9 @@ async function convertMaterial(
     }
 
     return { html: pages.join("\n"), images };
-  } catch (error) {
-    if (signal?.aborted) throw abortError();
-    throw error;
   } finally {
-    signal?.removeEventListener("abort", destroyActivePdf);
-    if (destroyPromise) {
-      await destroyPromise;
-    } else if (pdf) {
-      await pdf.destroy().catch(() => {});
-    } else if (loadingTask) {
-      await loadingTask.destroy().catch(() => {});
-    }
+    await session.close();
+    session.check();
   }
 }
 
@@ -1838,10 +1801,15 @@ const xhtml = (title, body, styleHref = "../styles/book.css", locale = "it") =>
 export async function buildCourseEpub(
   courseTitle,
   materials,
-  onProgress = () => {},
-  { generatorVersion = "versione sconosciuta", signal, regionalPreservation = false, diagnostics } = {},
+  reportProgress = () => {},
+  { generatorVersion = "versione sconosciuta", signal, regionalPreservation = false, diagnostics, readPdf } = {},
 ) {
   throwIfAborted(signal);
+  const onProgress = update => {
+    throwIfAborted(signal);
+    reportProgress(update);
+    throwIfAborted(signal);
+  };
   if (diagnostics) diagnostics.pages = [];
   const startedAt = performance.now();
   const zip = new globalThis.JSZip();
@@ -1912,7 +1880,7 @@ export async function buildCourseEpub(
         index + 1,
         materials.length,
         onProgress,
-        { signal, regionalPreservation, diagnostics },
+        { signal, regionalPreservation, diagnostics, readPdf },
       );
       const file = `text/chapter-${String(index + 1).padStart(3, "0")}.xhtml`;
       const chapterImages = [];
@@ -1920,6 +1888,7 @@ export async function buildCourseEpub(
       if (assetRegistry) {
         for (const image of converted.images) {
           const asset = await assetRegistry.register(image);
+          throwIfAborted(signal);
           aliases.set(image.name, asset.name);
           chapterImages.push(asset);
           // Release duplicate buffers; JSZip retains only the canonical bytes.
@@ -1955,7 +1924,8 @@ export async function buildCourseEpub(
       }
       included.push({ ...material, file, images: assetRegistry ? chapterImages : converted.images });
     } catch (error) {
-      if (error?.name === "AbortError") throw error;
+      if (error instanceof ParserCleanupError || error?.name === "AbortError") throw error;
+      throwIfAborted(signal);
       console.error(
         "[PlumePilot] EPUB chapter conversion failed:",
         material.chapter,
@@ -1964,7 +1934,7 @@ export async function buildCourseEpub(
       failures.push({
         chapter: material.chapter,
         reason: error?.message || t`Conversione non riuscita`,
-        cacheKey: material.cacheKey || null,
+        cacheKey: error?.resourceFailure === "reference-unavailable" ? material.cacheKey : null,
       });
     }
   }
@@ -2104,26 +2074,33 @@ export async function buildCourseEpub(
     details: t`${included.length} dispense convertite · compressione 0%`,
     cancellable: false,
   });
+  let progressFailure = null;
   const bytes = await zip.generateAsync(
     {
       type: "uint8array",
       compression: "DEFLATE",
       compressionOptions: { level: 6 },
     },
-    (metadata) =>
-      onProgress({
-        completed: materials.length,
-        total: materials.length,
-        percent:
-          EPUB_CONVERSION_PERCENT +
-          (metadata.percent / 100) * (100 - EPUB_CONVERSION_PERCENT),
-        message: t`Creazione del pacchetto EPUB…`,
-        details:
-          t`${included.length} dispense convertite · ` +
-          t`compressione ${Math.round(metadata.percent)}%`,
-        cancellable: false,
-      }),
+    (metadata) => {
+      // Let the ZIP operation settle even if the caller revokes it or throws.
+      if (signal?.aborted || progressFailure) return;
+      try {
+        reportProgress({
+          completed: materials.length,
+          total: materials.length,
+          percent: EPUB_CONVERSION_PERCENT + (metadata.percent / 100) * (100 - EPUB_CONVERSION_PERCENT),
+          message: t`Creazione del pacchetto EPUB…`,
+          details: t`${included.length} dispense convertite · compressione ${Math.round(metadata.percent)}%`,
+          cancellable: false,
+        });
+      } catch (error) {
+        progressFailure = { error };
+      }
+    },
   );
+
+  throwIfAborted(signal);
+  if (progressFailure) throw progressFailure.error;
 
   if (diagnostics) {
     diagnostics.epubBytes = bytes.length;

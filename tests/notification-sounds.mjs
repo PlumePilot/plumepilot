@@ -9,10 +9,12 @@ const api = context.PlumePilotSounds;
 
 assert.equal(api.normalizeSettings({}).soundNotificationsEnabled, false);
 assert.equal(api.normalizeSound("missing"), "chirp");
+assert.equal(api.normalizeSound("sleigh-bells"), "sleigh-bells");
+assert.equal(api.SOUNDS["sleigh-bells"].label, "Campanelli");
 assert.equal(api.normalizeVolume(-1), 0);
 assert.equal(api.normalizeVolume(101), 100);
 assert.equal(api.normalizeVolume("bad"), 70);
-assert.deepEqual(Object.keys(api.SOUNDS), ["chirp", "trumpets", "guitar", "violin"]);
+assert.deepEqual(Object.keys(api.SOUNDS), ["chirp", "trumpets", "guitar", "violin", "sleigh-bells"]);
 for (const definition of Object.values(api.SOUNDS)) {
   assert.match(definition.path, /^assets\/audio\/[a-z-]+\.mp3$/);
   assert.ok(readFileSync(new URL(`../${definition.path}`, import.meta.url)).length > 1000);
@@ -29,15 +31,15 @@ const sprite = readFileSync(new URL("../assets/gaming/action-notification-sound.
 assert.match(achievements, /title: "Orecchie tese!"[^\n]+exp: 20/);
 assert.match(background, /serializedSound\(\(\) => playSoundEvent/);
 assert.match(background, /claimAchievement\("receive-sound-notification"\)/);
-assert.equal((bridge.match(/result\?\.achievement\?\.accepted/g) || []).length, 1);
-assert.match(bridge, /soundResult\?\.achievement\?\.accepted/);
-assert.match(bridge, /STUDYWING_ACHIEVEMENT_AWARDED[^\n]+result\.achievement/);
+assert.match(bridge, /postAchievementNotice\(result\?\.achievement\)/);
+const notice = bridge.slice(bridge.indexOf("function postAchievementNotice("), bridge.indexOf("const extensionVersion"));
+assert.match(notice, /accepted: true, achievement: \{ id, title \}, awardedExp, newUnlockIds, levelUp, level/);
+assert.doesNotMatch(notice, /\bstate\b|\.\.\.result/);
 assert.match(floating, /soundResult\?\.achievement\?\.accepted[\s\S]+STUDYWING_ACHIEVEMENT_AWARDED/);
-assert.match(background, /previousSnapshot\?\.state === commissionStates\.STATES\.PENDING/);
 assert.match(bridge, /`\$\{match\[1\]\}:\$\{PLATFORM_ID\}:\$\{match\[2\]\}`/);
 assert.match(content, /thresholdReached \|\| sessionLimitReached/);
 assert.match(content, /`course-threshold:\$\{courseCode\}`/);
-assert.match(floating, /`course-threshold:\$\{PLATFORM_ID\}:\$\{courseCode\}`/);
+assert.match(floating, /eventId: `course-threshold:\$\{crypto\.randomUUID\(\)\}`/);
 assert.match(background, /chrome\.offscreen\.createDocument/);
 assert.match(background, /PLUMEPILOT_OFFSCREEN_PLAY/);
 assert.match(floating, /\.sound-options select,[\s\S]+width: 100%;[\s\S]+min-width: 0;/);

@@ -11,6 +11,7 @@ const ops = Object.fromEntries([
 ].map((name, index) => [name, index + 1]));
 const source = readFileSync(new URL("../epub-core.mjs", import.meta.url), "utf8")
   .replace('import * as pdfjsLib from "./vendor/pdf.mjs";', "")
+  .replace('import { ParserCleanupError, ParserSession } from "./epub-pdf-session.mjs";', "")
   .replace('import { inkBands, intersectsBand, inkIsCovered, refineInkBands } from "./epub-regions.mjs";', "")
   .replace('import { hasUnsupportedMathText, wrapMathText } from "./epub-math.mjs";', "")
   .replace('import { createImageAssetRegistry } from "./epub-assets.mjs";', "")

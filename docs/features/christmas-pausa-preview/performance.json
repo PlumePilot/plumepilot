@@ -1,0 +1,64 @@
+{
+  "chromium": "154.0.8037.57",
+  "framesPerSample": 900,
+  "results": [
+    {
+      "id": "standard",
+      "appearance": "light",
+      "heapBytes": 2351040,
+      "meanMs": 0.35944444444444446,
+      "p95Ms": 0.19999999925494194,
+      "state": "📚 12/30\n📝 2/30\n🎯 1/30\n71 s"
+    },
+    {
+      "id": "gaming",
+      "appearance": "light",
+      "heapBytes": 2350856,
+      "meanMs": 0.24822222222470575,
+      "p95Ms": 0.10000000149011612,
+      "state": "📚 12/30\n📝 2/30\n🎯 1/30\n71 s"
+    },
+    {
+      "id": "christmas",
+      "appearance": "light",
+      "heapBytes": 2352824,
+      "meanMs": 0.046000000002483526,
+      "p95Ms": 0.10000000149011612,
+      "state": "📚 12/30\n📝 2/30\n🎯 1/30\n71 s"
+    },
+    {
+      "id": "standard",
+      "appearance": "dark",
+      "heapBytes": 2361248,
+      "meanMs": 0.2927777777777778,
+      "p95Ms": 0.19999999925494194,
+      "state": "📚 12/30\n📝 2/30\n🎯 1/30\n71 s"
+    },
+    {
+      "id": "gaming",
+      "appearance": "dark",
+      "heapBytes": 2359704,
+      "meanMs": 0.31733333333498903,
+      "p95Ms": 0.19999999925494194,
+      "state": "📚 12/30\n📝 2/30\n🎯 1/30\n71 s"
+    },
+    {
+      "id": "christmas",
+      "appearance": "dark",
+      "heapBytes": 2353464,
+      "meanMs": 0.10055555555555555,
+      "p95Ms": 0.19999999925494194,
+      "state": "📚 12/30\n📝 2/30\n🎯 1/30\n71 s"
+    }
+  ],
+  "switching": {
+    "heapBeforeBytes": 1759456,
+    "heapAfterBytes": 1811328,
+    "releasedImages": [
+      "/pausa/assets/christmas/winter-light.png",
+      "/pausa/assets/christmas/winter-dark.png",
+      "/pausa/assets/christmas/winter-light.png",
+      "/pausa/assets/christmas/winter-dark.png"
+    ]
+  }
+}

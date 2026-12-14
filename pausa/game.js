@@ -15,15 +15,15 @@
   const card = document.getElementById("card");
   const soundButton = document.getElementById("sound");
   const systemTheme = matchMedia("(prefers-color-scheme: dark)");
-  const sprites = { light: new Image(), dark: new Image() };
-  sprites.light.src = "../assets/gaming/mascot-idle-light.png";
-  sprites.dark.src = "assets/mascot-idle-dark.png";
-  const art = Object.fromEntries(Object.entries({
-    dispensa: "collect-book.png", test: "collect-test.png", obiettivo: "collect-obj.png",
-    books: "enemy-books.png", cloud: "enemy-cloud.png", pencil: "enemy-pencil.png",
-  }).map(([name, filename]) => {
-    const sprite = new Image(); sprite.src = `assets/${filename}`; return [name, sprite];
-  }));
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const themeSettings = {};
+  const imageResources = new Map();
+  const snowParticles = [];
+  const bellVoices = new Set();
+  // Crossing fractions and gain, quietest at the edges.
+  const bellCues = [[.2, .022], [.5, .042], [.8, .026]];
+  let bellBuffer = null, loadingBells = false;
+  let visibleTheme, pendingTheme;
   // Fixed, uneven star positions; no random jump between animation frames.
   const stars = [];
   let seed = 3079;
@@ -36,19 +36,85 @@
   }
   const totals = { dispensa: 0, test: 0, obiettivo: 0 };
   const collected = [];
-  let themePreference = "system", dark = systemTheme.matches;
   let soundEnabled = false, audioContext = null;
   let state = "ready", elapsed = 0, lastFrame = 0, y = H * .48, velocity = 0;
   let invulnerable = 0, flash = "", flashUntil = 0;
   const showHitbox = new URLSearchParams(window.location.search).get("hitbox") === "1";
   const hitHazards = new Set(), taken = new Set();
 
+  function retainImage(theme, source, fallback) {
+    const key = `${source}|${fallback || ""}`;
+    let resource = imageResources.get(key);
+    if (!resource) {
+      resource = { settled: false };
+      resource.image = globalThis.PlumePilotPausaTheme.loadImage(source, fallback, () => {
+        resource.settled = true;
+        showReadyTheme();
+      });
+      imageResources.set(key, resource);
+    }
+    theme.resources.add(resource);
+    return resource;
+  }
+
+  function releaseUnusedImages() {
+    for (const [key, resource] of imageResources) {
+      if (visibleTheme?.resources.has(resource) || pendingTheme?.resources.has(resource)) continue;
+      resource.image.onload = null;
+      resource.image.onerror = null;
+      resource.image.removeAttribute?.("src");
+      imageResources.delete(key);
+    }
+  }
+
+  function showReadyTheme() {
+    if (!pendingTheme) return;
+    for (const { image, settled } of pendingTheme.resources) {
+      if (!settled && !(image.complete && image.naturalWidth)) return;
+    }
+    visibleTheme = pendingTheme;
+    pendingTheme = null;
+    document.documentElement.dataset.theme = visibleTheme.appearance;
+    document.documentElement.dataset.extensionTheme = visibleTheme.id;
+    syncSleigh();
+    releaseUnusedImages();
+  }
+
+  function syncSleigh() {
+    if (!visibleTheme?.sleigh || reducedMotion.matches) cancelBells();
+    if (!visibleTheme?.sleigh) return;
+    if (!reducedMotion.matches) {
+      // Optional artwork loads after the visible scene has been applied.
+      visibleTheme.sleighResource ||= retainImage(visibleTheme, visibleTheme.sleigh.source, null);
+      prepareSleighBells();
+    } else if (visibleTheme.sleighResource) {
+      visibleTheme.resources.delete(visibleTheme.sleighResource);
+      visibleTheme.sleighResource = null;
+      releaseUnusedImages();
+    }
+  }
+
   function resolveTheme() {
-    dark = themePreference === "dark" || (themePreference === "system" && systemTheme.matches);
-    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (state === "closed") return;
+    const active = globalThis.PlumePilotThemes.resolve(themeSettings, systemTheme.matches);
+    const key = `${active.id}/${active.appearance}`;
+    if (key === (pendingTheme || visibleTheme)?.key) return;
+    const cosmetics = globalThis.PlumePilotPausaTheme.configuration(active);
+    const theme = { key, id: active.id, appearance: active.appearance, resources: new Set(), art: {},
+      palette: cosmetics.palette, snow: cosmetics.snow, sleigh: cosmetics.sleigh };
+    for (const [name, { source, fallback }] of Object.entries(cosmetics.assets)) {
+      theme.art[name] = retainImage(theme, source, fallback).image;
+    }
+    theme.background = cosmetics.background ? retainImage(theme, cosmetics.background, null).image : null;
+    theme.celestial = cosmetics.celestial ? retainImage(theme, cosmetics.celestial, null).image : null;
+    pendingTheme = theme;
+    releaseUnusedImages();
+    showReadyTheme();
   }
   function setSound(value, persist = false) {
     soundEnabled = !!value;
+    if (soundEnabled) prepareSleighBells();
+    else cancelBells();
     soundButton.textContent = soundEnabled ? "🔊" : "🔇";
     soundButton.setAttribute("aria-label", soundEnabled ? t`Disattiva audio` : "Attiva audio");
     if (persist) {
@@ -57,21 +123,29 @@
     }
   }
   if (globalThis.chrome?.storage?.local) {
-    chrome.storage.local.get({ themePreference: "system", soundNotificationsEnabled: false, pausaSoundEnabled: null }, (values) => {
-      themePreference = ["system", "light", "dark"].includes(values.themePreference) ? values.themePreference : "system";
+    chrome.storage.local.get({ themePreference: "system", visualStyle: "standard", extensionTheme: null, studywingAchievements: null, soundNotificationsEnabled: false, pausaSoundEnabled: null }, (values) => {
+      Object.assign(themeSettings, values);
       resolveTheme();
       setSound(values.pausaSoundEnabled === null ? values.soundNotificationsEnabled : values.pausaSoundEnabled);
       effect("doubleChirp");
     });
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.themePreference) { themePreference = changes.themePreference.newValue; resolveTheme(); }
+      if (area !== "local") return;
+      let changed = false;
+      for (const key of ["themePreference", "visualStyle", "extensionTheme", "studywingAchievements"]) {
+        if (!changes[key]) continue;
+        themeSettings[key] = changes[key].newValue;
+        changed = true;
+      }
+      if (changed) resolveTheme();
     });
   } else {
     setSound(localStorage.getItem("pausaSoundEnabled") === "true");
     effect("doubleChirp");
+    resolveTheme();
   }
   systemTheme.addEventListener("change", resolveTheme);
-  resolveTheme();
+  reducedMotion.addEventListener("change", syncSleigh);
 
   function tone(frequency, duration, type = "sine", delay = 0, volume = .065) {
     if (!soundEnabled) return;
@@ -88,6 +162,45 @@
       oscillator.start(start); oscillator.stop(start + duration + .01);
     } catch { /* A browser without Web Audio keeps the game playable. */ }
   }
+  async function prepareSleighBells() {
+    if (!soundEnabled || reducedMotion.matches || !visibleTheme?.sleigh || bellBuffer || loadingBells) return;
+    loadingBells = true;
+    try {
+      audioContext ||= new (window.AudioContext || window.webkitAudioContext)();
+      const response = await fetch("../assets/audio/sleigh-bells.mp3");
+      if (!response.ok) return;
+      const buffer = await audioContext.decodeAudioData(await response.arrayBuffer());
+      if (state !== "closed") bellBuffer = buffer;
+    } catch { /* Missing audio or unavailable Web Audio leaves the game playable. */ }
+    finally { loadingBells = false; }
+  }
+
+  function cancelBells() {
+    for (const voice of bellVoices) {
+      voice.disconnect();
+      voice.stop();
+    }
+    bellVoices.clear();
+  }
+
+  function playSleighBells(progress, previousProgress) {
+    if (!soundEnabled || state !== "playing" || !bellBuffer || audioContext.state !== "running") return;
+    for (const [cue, volume] of bellCues) {
+      if (!(previousProgress < cue && progress >= cue)) continue;
+      const voice = audioContext.createBufferSource();
+      const gain = audioContext.createGain();
+      voice.buffer = bellBuffer;
+      gain.gain.value = volume;
+      voice.connect(gain).connect(audioContext.destination);
+      voice.onended = () => {
+        bellVoices.delete(voice);
+        gain.disconnect();
+      };
+      voice.start();
+      bellVoices.add(voice);
+    }
+  }
+
   function effect(name) {
     if (name === "dispensa") tone(480, .075, "sine");
     if (name === "test") tone(620, .055, "triangle");
@@ -115,6 +228,7 @@
     card.append(heading, info, row);
   }
   function reset() {
+    cancelBells();
     // Unlock Web Audio on the start/retry gesture when the initial preference is on.
     if (soundEnabled) {
       try {
@@ -127,10 +241,19 @@
     for (const kind of Object.keys(totals)) totals[kind] = 0;
     updateHud(); state = "playing"; overlay.hidden = true; effect("doubleChirp");
   }
-  function close() { state = "closed"; audioContext?.close(); window.close(); }
+  function close() {
+    state = "closed";
+    cancelBells();
+    bellBuffer = null;
+    visibleTheme = pendingTheme = null;
+    releaseUnusedImages();
+    audioContext?.close();
+    window.close();
+  }
   function pause() {
     if (state === "playing") {
       state = "paused";
+      cancelBells();
       show(t`Pausa`, `<p>${t`Il livello riprende da qui quando vuoi.`}</p>`, [
         { label: t`Riprendi`, primary: true, onClick: () => { state = "playing"; overlay.hidden = true; lastFrame = performance.now(); } },
         { label: t`Torna a studiare`, onClick: close },
@@ -138,7 +261,7 @@
     } else if (state === "paused") { state = "playing"; overlay.hidden = true; lastFrame = performance.now(); }
   }
   function finish() {
-    state = "finished"; effect("finish");
+    state = "finished"; cancelBells(); effect("finish");
     const sum = Object.values(totals).reduce((a, b) => a + b, 0);
     const cfu = Math.round(30 * sum / level.collectibles.length);
     show(t`Ecco come è andata`, `<div class="scores">📚 ${t`Dispense`} · ${totals.dispensa} / 30<br>📝 ${t`Test`} · ${totals.test} / 30<br>🎯 ${t`Obiettivi`} · ${totals.obiettivo} / 30</div><p><strong>${sum} / 90 ${t`raccolti`}</strong><br>🎓 <strong>${cfu} / 30 ${t`CFU di Plume`}</strong></p><p><em>${t`Ok, pausa finita.`}</em></p>`, [
@@ -211,25 +334,88 @@
   function rounded(x, y0, w, h, r, fill) {
     ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y0, w, h, r); ctx.fill();
   }
-  function render() {
-    ctx.fillStyle = dark ? "#1c2449" : "#a9def5"; ctx.fillRect(0, 0, W, H);
+  function renderCelestial(sprite, palette, crescent) {
+    // The orbit indicates level progress, including with reduced motion.
+    const progress = elapsed / level.duration;
+    const x = 884 - progress * 792;
+    const y = 94 - 17 * Math.sin(Math.PI * progress);
+    if (sprite?.naturalWidth) {
+      ctx.drawImage(sprite, Math.round(x) - sprite.naturalWidth, Math.round(y) - sprite.naturalHeight,
+        sprite.naturalWidth * 2, sprite.naturalHeight * 2);
+      return;
+    }
+    ctx.beginPath(); ctx.arc(x, y, 30, 0, Math.PI * 2);
+    ctx.fillStyle = palette.celestial; ctx.fill();
+    if (crescent) {
+      ctx.beginPath(); ctx.arc(x + 12, y - 9, 27, 0, Math.PI * 2);
+      ctx.fillStyle = palette.sky; ctx.fill();
+    }
+  }
+
+  function renderBackground({ background, celestial, palette, appearance }) {
+    const dark = appearance === "dark";
+    if (background?.naturalWidth) {
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(background, 0, 0, W, H);
+      renderCelestial(celestial, palette, false);
+      return;
+    }
+    ctx.fillStyle = palette.sky; ctx.fillRect(0, 0, W, H);
     if (dark) {
       for (let i = 0; i < stars.length; i += 1) {
         const [sx, sy] = stars[i];
         ctx.fillStyle = i % 4 ? "#b9c8ff" : "#fff"; ctx.fillRect(sx, sy, i % 3 ? 2 : 3, i % 3 ? 2 : 3);
       }
     }
-    const progress = elapsed / level.duration;
-    const celestialX = 884 - progress * 792, celestialY = 94 - 17 * Math.sin(Math.PI * progress);
-    ctx.beginPath(); ctx.arc(celestialX, celestialY, 30, 0, Math.PI * 2);
-    ctx.fillStyle = dark ? "#fff1c7" : "#ffdb70"; ctx.fill();
-    if (dark) { ctx.beginPath(); ctx.arc(celestialX + 12, celestialY - 9, 27, 0, Math.PI * 2); ctx.fillStyle = "#1c2449"; ctx.fill(); }
-    ctx.fillStyle = dark ? "#29375d" : "#d5ecfa";
+    renderCelestial(null, palette, dark);
+    ctx.fillStyle = palette.clouds;
     for (let i = 0; i < 7; i += 1) {
       const x = ((i * 257 - elapsed * 18) % 1250 + 1250) % 1250 - 120;
       ctx.beginPath(); ctx.ellipse(x, H * .67 + i % 3 * 38, 110, 28, 0, 0, Math.PI * 2); ctx.fill();
     }
-    ctx.fillStyle = dark ? "#4a5d82" : "#83bfc2"; ctx.fillRect(0, FLOOR, W, H - FLOOR);
+    ctx.fillStyle = palette.ground; ctx.fillRect(0, FLOOR, W, H - FLOOR);
+  }
+
+  function renderEnvironment({ snow, sleigh, sleighResource }, previousElapsed) {
+    if (document.hidden || reducedMotion.matches) return;
+    const sprite = sleighResource?.image;
+    if (sprite?.complete && sprite.naturalWidth && elapsed > sleigh.start && elapsed < sleigh.start + sleigh.duration) {
+      const progress = (elapsed - sleigh.start) / sleigh.duration;
+      const width = sprite.naturalWidth * 2;
+      const x = Math.round(W - (W + width) * progress);
+      if (x < W && x + width > 0) {
+        // The sprite fits above the moon's orbit.
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(sprite, x, 4, width, sprite.naturalHeight * 2);
+        playSleighBells(progress, (previousElapsed - sleigh.start) / sleigh.duration);
+      }
+    }
+    if (!snow) return;
+    // Fixed seeds spread the flakes around the canvas without using gameplay randomness.
+    while (snowParticles.length < snow.count) {
+      const index = snowParticles.length;
+      snowParticles.push({
+        x: (index * 239 + 91) % W, y: (index * 153 + 52) % H,
+        drift: 2 + index % 5, fall: 8 + (index * 7) % 13,
+        size: index % 11 === 0 ? 3 : index % 3 === 0 ? 1 : 2,
+      });
+    }
+    ctx.fillStyle = snow.color;
+    ctx.globalAlpha = .65;
+    const half = Math.floor(snow.count / 2);
+    for (let index = 0; index < snow.count; index += 1) {
+      if (index === half) ctx.globalAlpha = 1;
+      const { x, y, drift, fall, size } = snowParticles[index];
+      ctx.fillRect(Math.floor((x + drift * elapsed) % W), Math.floor((y + fall * elapsed) % H), size, size);
+    }
+  }
+
+  function render(previousElapsed) {
+    if (!visibleTheme) return;
+    const { art, appearance } = visibleTheme;
+    const dark = appearance === "dark";
+    renderBackground(visibleTheme);
+    if (visibleTheme.snow || visibleTheme.sleigh) renderEnvironment(visibleTheme, previousElapsed);
     level.collectibles.forEach((item, index) => {
       if (taken.has(index)) return;
       const x = PX + (item.time - elapsed) * SPEED, cy = item.y * H;
@@ -265,7 +451,7 @@
       ctx.globalAlpha = 1;
     });
     ctx.globalAlpha = invulnerable > 0 && Math.floor(elapsed * 12) % 2 ? .45 : 1;
-    const sprite = sprites[dark ? "dark" : "light"];
+    const sprite = art.plume;
     if (sprite.complete && sprite.naturalWidth) {
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(sprite, Math.floor(elapsed * 7) % 5 * 32, 0, 32, 32, PX - 32, y - 32, 64, 64);
@@ -293,7 +479,8 @@
     const dt = Math.min(.05, (now - (lastFrame || now)) / 1000);
     lastFrame = now;
     if (state === "closed") return;
-    tick(dt); render(); requestAnimationFrame(frame);
+    const previousElapsed = elapsed;
+    tick(dt); render(previousElapsed); requestAnimationFrame(frame);
   }
   document.addEventListener("visibilitychange", () => { if (document.hidden && state === "playing") pause(); lastFrame = performance.now(); });
   window.addEventListener("keydown", (event) => {
