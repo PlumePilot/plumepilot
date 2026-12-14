@@ -72,6 +72,7 @@ source = source
   )
   .replace('"./epub-math.mjs"', JSON.stringify(pathToFileURL(path.join(root, "epub-math.mjs")).href))
   .replace('"./epub-assets.mjs"', JSON.stringify(pathToFileURL(path.join(root, "epub-assets.mjs")).href))
+  .replace('"./epub-pdf-session.mjs"', JSON.stringify(pathToFileURL(path.join(root, "epub-pdf-session.mjs")).href))
   .replace(
     /standardFontDataUrl: new URL\([\s\S]*?\)\.href,/,
     `standardFontDataUrl: ${JSON.stringify(path.join(root, "vendor/standard_fonts/") + path.sep)},`,

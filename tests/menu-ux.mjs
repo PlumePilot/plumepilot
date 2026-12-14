@@ -44,3 +44,26 @@ assert.ok(manifest.web_accessible_resources.some(group => group.resources.includ
 assert.match(popup, /<script src="menu-ux.js"><\/script>/);
 assert.match(popup, /id="examsTab"[^>]+>.*Esami/);
 console.log("PASS: shared menu hierarchy and effective autoplay summaries preserve limits, test overrides and per-course 70% bypass");
+
+const { filterCommissionYears } = context.PlumePilotMenuUx;
+const exams = ["2025-01-03T22:00:00-03:00", "31/12/2026", "2024-02-29", "2025-02-30", null].map(date_exam => ({ date_exam }));
+const select = {
+  dataset: {}, value: "", ownerDocument: { createElement: () => ({}) },
+  replaceChildren(...children) { this.children = children; },
+};
+assert.deepEqual(filterCommissionYears(select, exams, "All years", "Date unavailable"), exams);
+assert.deepEqual(select.children.map(option => option.value), ["all", "2026", "2025", "2024", "undated"]);
+select.value = "2026";
+const selected = filterCommissionYears(select, exams, "All years", "Date unavailable");
+assert.equal(selected.length, 1);
+assert.equal(selected[0], exams[1]);
+assert.equal(select.value, "2026");
+select.value = "undated";
+assert.equal(filterCommissionYears(select, exams, "All years", "Date unavailable").length, 2);
+assert.equal(filterCommissionYears(select, exams.slice(0, 3), "All years", "Date unavailable").length, 3);
+assert.equal(select.value, "all");
+for (const file of ["popup.html", "floating-menu.js"]) {
+  const view = readFileSync(new URL("../" + file, import.meta.url), "utf8");
+  assert.equal((view.match(/<details [^>]+data-outcome="(?:passed|failed|other)">/g) || []).length, 3);
+  assert.match(view, /<label class="ux-select-row commission-year-filter">.*<select class="ux-select" data-role="commission-year">/);
+}

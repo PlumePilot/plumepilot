@@ -349,18 +349,6 @@
         : response?.reason || t`Impossibile riprodurre l’anteprima.`;
   }
 
-  const COMMISSION_STORAGE_KEYS = [
-    "commissionExams",
-    "commissionExamsCapturedAt",
-    "commissionExamsCapturedAtByPlatform",
-    "commissionExamSnapshots",
-    "commissionExamTrackingInitialized",
-    "commissionExamTrackingInitializedByPlatform",
-    "commissionUnseenExamIds",
-    "commissionCheckLease",
-    "commissionCheckLeases",
-  ];
-
   extensionVersion.textContent = `v${chrome.runtime.getManifest().version}`;
   if (storeReviewLink && storeLinksApi) {
     storeReviewLink.href = storeLinksApi.reviewUrl(
@@ -996,16 +984,16 @@
     createTestCollectionButton.disabled =
       (busy && !collectingTests) || (collectingTests && stopping);
     testCollectionStatus.textContent =
-      operation?.kind === "tests"
+      collectingTests
         ? localized(operation.message) || t`Raccolta dei test in corso…`
         : "";
     materialsStatus.textContent =
-      operation?.kind === "materials"
+      collectingMaterials
         ? localized(operation.message) || t`Raccolta delle dispense in corso…`
         : "";
     activeOperationBanner.hidden = !busy;
     activeOperationBanner.textContent = busy
-      ? localized(operation.message) || operationLabel(operation)
+      ? localized(menuUx.operationProgressText(operation)) || operationLabel(operation)
       : "";
     menuUx.applyActionLayout(coursePanel, menuLayout, activeOperation);
     updateAutoplayControls();
@@ -1130,7 +1118,12 @@
     return item;
   }
 
+  let commissionResults = {};
+  const commissionYear = confirmedExamsPanel.querySelector('[data-role="commission-year"]');
+  commissionYear.addEventListener("change", () => renderCommissionUpdates(commissionResults));
+
   function renderCommissionUpdates(stored = {}) {
+    commissionResults = stored;
     const enabled = stored.commissionCheckEnabled === true;
     const exams = Array.isArray(stored.commissionExams)
       ? stored.commissionExams
@@ -1144,13 +1137,14 @@
       (exam) => !commissionStates.isLoadedExam(exam),
     );
     const loadedExams = exams.filter(commissionStates.isLoadedExam);
-    const passedExams = loadedExams.filter(
+    const filteredExams = menuUx.filterCommissionYears(commissionYear, loadedExams, t`Tutti gli anni`, t`Data non disponibile`);
+    const passedExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "passed",
     );
-    const failedExams = loadedExams.filter(
+    const failedExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "failed",
     );
-    const otherExams = loadedExams.filter(
+    const otherExams = filteredExams.filter(
       (exam) => commissionStates.loadedOutcome(exam) === "other",
     );
     sortCommissionExams(openExams, unseenSet);
@@ -1205,8 +1199,11 @@
       [failedExams, loadedFailedGroup, loadedFailedCount],
       [otherExams, loadedOtherGroup, loadedOtherCount],
     ]) {
-      section.hidden = group.length === 0;
-      count.textContent = `(${group.length})`;
+      const outcome = section.dataset.outcome;
+      const unread = loadedExams.filter(exam =>
+        commissionStates.loadedOutcome(exam) === outcome && unseenSet.has(commissionExamKey(exam))
+      ).length;
+      count.textContent = `(${group.length})${unread ? t` · ${unread} da leggere` : ""}`;
     }
     if (!loadedExams.length) {
       confirmedExamsToggle.setAttribute("aria-expanded", "false");
@@ -1214,32 +1211,34 @@
     }
   }
 
-  function readCommissionUpdates() {
-    chrome.storage.local.get(
-      {
-        commissionCheckEnabled: false,
-        commissionExams: [],
-        commissionExamsCapturedAt: null,
-        commissionUnseenExamIds: [],
-      },
-      renderCommissionUpdates,
-    );
+  let commissionRead = 0;
+  async function readCommissionUpdates() {
+    const read = ++commissionRead;
+    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" });
+    if (read !== commissionRead) return;
+    const enabled = commissionCheckEnabledCheckbox.checked;
+    renderCommissionUpdates({ ...result, commissionCheckEnabled: enabled });
   }
   function withActiveCourseTab(callback) {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) =>
       callback(tabs[0]?.id ?? null),
     );
   }
-  function runtimeMessage(message) {
-    return new Promise((resolve) =>
-      chrome.runtime.sendMessage(message, (response) =>
-        resolve(
-          chrome.runtime.lastError
-            ? { accepted: false, reason: chrome.runtime.lastError.message }
-            : response,
-        ),
-      ),
-    );
+  async function runtimeMessage(message) {
+    if (["PEGASO_GET_OPERATION", "PEGASO_ACQUIRE_OPERATION", "PEGASO_RELEASE_OPERATION",
+      "PEGASO_START_EXPORT", "PEGASO_START_TEST_EXPORT", "PEGASO_CANCEL_EXPORT",
+      "PEGASO_COMMISSION_OBSERVATION_GET", "PEGASO_COMMISSION_MARK_SEEN",
+      "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS"].includes(message.type)) {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab || !Number.isInteger(tab.windowId) || typeof tab.incognito !== "boolean") return { accepted: false };
+      message = { ...message, sourceTabId: message.sourceTabId ?? tab.id,
+        popupWindowId: tab.windowId, popupIncognito: tab.incognito };
+    }
+    return new Promise(resolve => {
+      chrome.runtime.sendMessage(message, response => resolve(
+        chrome.runtime.lastError ? { accepted: false, reason: chrome.runtime.lastError.message } : response,
+      ));
+    });
   }
 
   chrome.storage.local.get(
@@ -1265,10 +1264,6 @@
       floatingMenuEnabled: true,
       floatingMenuLayout: floatingLayoutApi.DEFAULT_LAYOUT,
       commissionCheckEnabled: false,
-      commissionExams: [],
-      commissionExamsCapturedAt: null,
-      commissionUnseenExamIds: [],
-      pegasoActiveOperation: null,
       gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
       ...soundApi.DEFAULTS,
     },
@@ -1306,16 +1301,22 @@
       );
       updateAutoplayControls();
       updateStatus(result.enabled);
-      renderOperation(result.pegasoActiveOperation);
-      renderCommissionUpdates(result);
+      readCommissionUpdates();
       renderCourseProgress();
       renderAchievements(result.studywingAchievements);
       claimEnabledGamingAchievements();
     },
   );
-  runtimeMessage({ type: "PEGASO_GET_OPERATION" }).then((response) => {
-    if (response?.accepted) renderOperation(response.operation);
-  });
+  let operationRefresh = 0;
+  async function refreshOperation() {
+    const refresh = ++operationRefresh;
+    const response = await runtimeMessage({ type: "PEGASO_GET_OPERATION" });
+    if (refresh !== operationRefresh) return;
+    const previous = activeOperation;
+    renderOperation(response?.operation ?? null);
+    actionAnimations.operationChanged({ oldValue: previous, newValue: activeOperation });
+  }
+  refreshOperation();
   withActiveCourseTab((tabId) => {
     if (!tabId) return;
     chrome.tabs.sendMessage(
@@ -1360,10 +1361,7 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.visualStyle || changes.themePreference || changes.extensionTheme) actionAnimations.clear();
-    if (changes.pegasoActiveOperation) {
-      renderOperation(changes.pegasoActiveOperation.newValue || null);
-      actionAnimations.operationChanged(changes.pegasoActiveOperation);
-    }
+    if (changes.pegasoOperationChanged) refreshOperation();
     if (changes.enabled) {
       checkbox.checked = changes.enabled.newValue !== false;
       updateStatus(checkbox.checked);
@@ -1481,9 +1479,7 @@
         changes.commissionCheckEnabled.newValue === true;
     if (
       changes.commissionCheckEnabled ||
-      changes.commissionExams ||
-      changes.commissionExamsCapturedAt ||
-      changes.commissionUnseenExamIds
+      changes.commissionObservationChanged
     ) {
       readCommissionUpdates();
     }
@@ -1748,8 +1744,9 @@
       if (button)
         applyReward(button.dataset.rewardKind, button.dataset.rewardStyle);
     });
-  markCommissionSeenButton.addEventListener("click", () => {
-    chrome.storage.local.set({ commissionUnseenExamIds: [] });
+  markCommissionSeenButton.addEventListener("click", async () => {
+    await runtimeMessage({ type: "PEGASO_COMMISSION_MARK_SEEN" });
+    readCommissionUpdates();
   });
   confirmedExamsToggle.addEventListener("click", () => {
     const expanded =
@@ -1766,20 +1763,13 @@
 
     clearCommissionDataButton.disabled = true;
     clearCommissionDataStatus.textContent = t`Cancellazione in corso…`;
-    runtimeMessage({ type: "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS" }).then(
-      () => {
-        chrome.storage.local.remove(COMMISSION_STORAGE_KEYS, () => {
-          if (chrome.runtime.lastError) {
-            clearCommissionDataStatus.textContent =
-              t`Non è stato possibile cancellare i dati. Riprova.`;
-          } else {
-            clearCommissionDataStatus.textContent =
-              t`Dati e cache temporanea degli esami cancellati.`;
-          }
-          clearCommissionDataButton.disabled = false;
-        });
-      },
-    );
+    runtimeMessage({ type: "PEGASO_CLEAR_COMMISSION_MEMORY_ALL_TABS" }).then(result => {
+      clearCommissionDataStatus.textContent = result?.accepted === true
+        ? t`Dati e cache temporanea degli esami cancellati.`
+        : t`Non è stato possibile cancellare i dati. Riprova.`;
+      clearCommissionDataButton.disabled = false;
+      readCommissionUpdates();
+    });
   });
 
   const panelAnimations = new WeakMap();
@@ -1990,6 +1980,15 @@
     if (selectedThemePreference() === "system") actionAnimations.clear();
   });
 
+  function showExportStartFailure(status, response, fallback) {
+    if (response?.operation?.phase === "building") {
+      void refreshOperation();
+      return;
+    }
+    if (activeOperation?.phase === "building" && response?.operation) return;
+    status.textContent = response?.operation ? operationLabel(response.operation) : fallback;
+  }
+
   function startMaterialsExport() {
     materialsStatus.textContent = t`Avvio della raccolta delle dispense…`;
     withActiveCourseTab(async (tabId) => {
@@ -2005,9 +2004,8 @@
         requestSource: "toolbar-popup",
       });
       if (!response?.accepted) {
-        materialsStatus.textContent = response?.operation
-          ? operationLabel(response.operation)
-          : t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`;
+        showExportStartFailure(materialsStatus, response,
+          t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`);
       } else {
         actionAnimations.play(materialsSprite);
       }
@@ -2061,9 +2059,8 @@
         requestSource: "toolbar-popup",
       });
       if (!response?.accepted) {
-        testCollectionStatus.textContent = response?.operation
-          ? operationLabel(response.operation)
-          : response?.reason || t`Impossibile avviare la raccolta.`;
+        showExportStartFailure(testCollectionStatus, response,
+          response?.reason || t`Impossibile avviare la raccolta.`);
       } else {
         actionAnimations.play(testCollectionSprite);
       }

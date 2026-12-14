@@ -11,22 +11,7 @@
   let completedDownload = null;
   let operationId = null;
 
-  function storageGet(key) {
-    return new Promise((resolve, reject) => {
-      chrome.storage.local.get(key, (result) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-          return;
-        }
-
-        resolve(result[key]);
-      });
-    });
-  }
-
-  function storageRemove(key) {
-    return new Promise((resolve) => chrome.storage.local.remove(key, resolve));
-  }
+  const builder = globalThis.PlumePilotBuilderOperation;
 
   function setProgress(update) {
     statusElement.textContent = update.message;
@@ -40,7 +25,7 @@
     }
 
     if (operationId) {
-      chrome.runtime.sendMessage({
+      builder.request({
         type: "PEGASO_UPDATE_OPERATION",
         operationId,
         patch: { phase: "building", message: update.message },
@@ -70,38 +55,9 @@
     }
   }
 
-  function invalidateFailedMaterialLinks(failures) {
-    const cacheKeys = [
-      ...new Set(
-        failures
-          .map((failure) => failure.cacheKey)
-          .filter((cacheKey) => typeof cacheKey === "string" && cacheKey),
-      ),
-    ];
-    if (!operationId || !cacheKeys.length) return Promise.resolve();
-
-    return new Promise((resolve) => {
-      chrome.runtime.sendMessage(
-        {
-          type: "PEGASO_INVALIDATE_MATERIAL_CACHE",
-          operationId,
-          cacheKeys,
-        },
-        () => resolve(),
-      );
-    });
-  }
-
   async function start() {
     if (globalThis.PlumePilotLanguage) await PlumePilotLanguage.initializePage();
-    const jobId = new URLSearchParams(location.search).get("job");
-
-    if (!jobId) {
-      throw new Error(t`Identificativo dell’operazione PDF mancante.`);
-    }
-
-    const storageKey = `pegasoExportJob:${jobId}`;
-    const job = await storageGet(storageKey);
+    const job = await builder.claim();
 
     if (!job?.materials?.length) {
       throw new Error(t`Impossibile trovare le dispense raccolte.`);
@@ -112,15 +68,12 @@
     titleElement.textContent = job.courseTitle;
     document.title = t`${job.courseTitle} – Creazione PDF`;
 
-    const result = await PegasoPdfCore.buildCoursePdf(
-      job.courseTitle,
-      job.materials,
-      setProgress,
-    );
-
+    const result = await builder.run(operationId, "material-pdf", job.materials, (readPdf, signal) =>
+      PegasoPdfCore.buildCoursePdf(job.courseTitle, job.materials, setProgress, undefined, { readPdf, signal }));
     const allFailures = [...(job.missing || []), ...result.failures];
     showFailures(allFailures);
-    await invalidateFailedMaterialLinks(result.failures);
+
+    if (!await builder.commit(operationId)) throw new Error(t`Impossibile creare il PDF del corso.`);
 
     completedDownload = {
       bytes: result.bytes,
@@ -134,8 +87,7 @@
       (allFailures.length ? t`; ${allFailures.length} saltate` : "");
     downloadAgainButton.hidden = false;
     downloadPdf(result.bytes, result.filename);
-    await storageRemove(storageKey);
-    chrome.runtime.sendMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
+    await builder.release(operationId);
   }
 
   downloadAgainButton.addEventListener("click", () => {
@@ -150,7 +102,7 @@
     detailsElement.textContent = error?.message || "Errore sconosciuto";
     progressBar.style.background = "#991b1b";
     if (operationId) {
-      chrome.runtime.sendMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
+      builder.release(operationId);
     }
   });
 })();

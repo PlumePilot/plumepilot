@@ -2,7 +2,7 @@ const argument = name => process.argv.find(value => value.startsWith(`--${name}=
 const playwrightPath = argument('playwright');
 const browserPath = argument('browser');
 if (!playwrightPath || !browserPath) throw new Error('Provide --playwright=/absolute/path/to/playwright/index.mjs and --browser=/absolute/path/to/chromium');
-const {chromium} = await import(pathToFileURL(playwrightPath).href);
+const {chromium, firefox} = await import(pathToFileURL(playwrightPath).href);
 import {readFile, mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -13,7 +13,12 @@ const output=path.resolve(argument('output-dir') || '/tmp/plumepilot-menu-ux-pre
 await mkdir(output,{recursive:true});
 const manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));
 const base="https://plumepilot-fixture.test/";
-const browser=await chromium.launch({executablePath:browserPath,headless:true,args:['--no-sandbox','--disable-gpu','--disable-dev-shm-usage']});
+const exportProgressOnly = process.argv.includes('--export-progress-only');
+const commissionYearOnly = process.argv.includes('--commission-year-only');
+const useFirefox = (exportProgressOnly || commissionYearOnly) && process.argv.includes('--firefox');
+const browser=await (useFirefox ? firefox : chromium).launch({executablePath:browserPath,headless:true,
+  ...(useFirefox ? { channel: 'moz-firefox' }
+    : exportProgressOnly || commissionYearOnly ? { chromiumSandbox: true } : { args: ['--no-sandbox','--disable-gpu','--disable-dev-shm-usage'] }) });
 const errors=[];
 const contexts=[];
 
@@ -25,6 +30,10 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false, ...initialPreferences};
   const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
+  if (exportProgressOnly || commissionYearOnly) {
+    context.setDefaultTimeout(10000);
+    await context.route(/^https?:\/\//, route => route.abort());
+  }
   await context.route(base+'**',async route=>{
     const file=path.join(root,new URL(route.request().url()).pathname);
     const bytes=await readFile(file);
@@ -81,9 +90,15 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
         if (window.__rejectOperation) return {accepted:false, reason:'Fixture rejection'};
         return {accepted:true, operation:{id:`fixture-${++nextOperationId}`, kind:message.kind, phase:'running'}};
       }
+      if (message.type === 'PEGASO_START_EXPORT' && window.__rejectExport)
+        return { accepted: false };
       if(message.type==='PEGASO_GET_OPERATION')return {accepted:true,operation:window.__swStore.pegasoActiveOperation||null};
       if(message.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')return {accepted:true,status:status()};
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
+      if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') return {
+        accepted: true, commissionExams: [{ exam_id: 1, title_exam: 'Fixture exam',
+          result: 'caricato-promosso', date_exam: '2026-03-04' }],
+      };
       if(message.type==='STUDYWING_SOUND_PREVIEW') return {accepted:true,played:true};
       if(message.type==='STUDYWING_ACHIEVEMENT_CLAIM')return {accepted:false,reason:'fixture'};
       return {accepted:true};
@@ -92,7 +107,10 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       getURL:pathname=>base+pathname,getManifest:()=>manifest,
       onMessage:{addListener:fn=>messageListeners.push(fn)},
       sendMessage(message,cb){const value=response(message);if(cb)queueMicrotask(()=>cb(value));else return Promise.resolve(value);},
-    },tabs:{query(_options,cb){cb([{id:1,url:`https://lms.${platform}.multiversity.click/videolezioni/COURSE`}]);},
+    },tabs:{query(_options,cb){
+      const tabs=[{id:1,windowId:1,incognito:false,url:`https://lms.${platform}.multiversity.click/videolezioni/COURSE`}];
+      if(cb)queueMicrotask(()=>cb(tabs));else return Promise.resolve(tabs);
+    },
       sendMessage(_id,message,options,cb){if(typeof options==='function')cb=options;queueMicrotask(()=>cb?.(response(message)));},create(){}},windows:{create(){}}};
     window.addEventListener('message',event=>{
       if(event.source!==window)return;
@@ -686,8 +704,151 @@ async function checkNotificationSounds() {
 }
 
 
+async function checkExportProgress() {
+  const cases = [
+    { name: 'materials PDF', collect: 'materials', kind: 'pdf', messages: ['Creazione PDF in corso…', 'Building PDF…'] },
+    { name: 'materials EPUB', collect: 'materials', kind: 'epub', messages: ['Creazione EPUB in corso…', 'Building EPUB…'] },
+    { name: 'tests PDF with answers', collect: 'tests', kind: 'tests', messages: ['Creazione del documento in corso…', 'Building the document…'] },
+    { name: 'offline HTML quiz', collect: 'tests', kind: 'tests', messages: ['Creazione del documento in corso…', 'Building the document…'] },
+  ];
+  let count = 0;
+  for (const [style, extensionTheme] of [['standard', null], ['gaming', null], ['standard', 'christmas']]) {
+    for (const language of ['it', 'en']) {
+      const { popup, floating, context, set } = await pair(style, 'medium', 'dark', 'pegaso', 'reduce', {
+        extensionTheme, plumePilotLanguage: language,
+      });
+      const ui = {
+        popupBanner: popup.locator('#activeOperationBanner'),
+        floatingBanner: floating.locator('[data-role="active-operation-banner"]'),
+        materialsStatus: popup.locator('#materialsStatus'),
+        testStatus: popup.locator('#testCollectionStatus'),
+        footer: floating.locator('#studywing-floating-menu-host [data-role="status"]'),
+      };
+      let revision = 0;
+      const update = operation => set({ pegasoActiveOperation: operation, pegasoOperationChanged: ++revision });
+      const displays = async (popupText, floatingText, materials, tests, footer) => {
+        for (const [locator, expected] of [[ui.popupBanner, popupText], [ui.floatingBanner, floatingText]]) {
+          const banner = locator.filter({ hasText: new RegExp(
+            '^' + expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$',
+          ) });
+          await banner.waitFor({ state: 'attached', timeout: 5000 });
+          assert.equal(await banner.isVisible(), Boolean(expected));
+        }
+        for (const [locator, expected] of [[ui.materialsStatus, materials], [ui.testStatus, tests], [ui.footer, footer]])
+          assert.equal((await locator.textContent()).trim(), expected);
+      };
+      try {
+        const theme = extensionTheme || style;
+        assert.equal(await popup.locator('html').getAttribute('data-extension-theme'), theme);
+        assert.equal(await floating.locator('#studywing-floating-menu-host').getAttribute('data-extension-theme'), theme);
+        for (const entry of cases) {
+          const material = entry.collect === 'materials';
+          const popupButton = popup.locator(material ? '#exportCourseMaterials' : '#createTestCollection');
+          const floatingButton = floating.locator(material ? '[data-action="materials"]' : '[data-action="test-collection"]');
+          const collection = { id: 'collection-' + entry.name, kind: entry.collect, phase: 'collecting', message: 'Fixture collection' };
+          await update(collection);
+          await displays(collection.message, collection.message, material ? collection.message : '', material ? '' : collection.message, '');
+          for (const [page, button] of [[popup, popupButton], [floating, floatingButton]]) {
+            assert.equal(await button.isEnabled(), true);
+            await button.click();
+            assert.ok(await page.evaluate(id => window.__commands.some(message =>
+              message.type === 'PEGASO_CANCEL_EXPORT' && message.operationId === id), collection.id), entry.name);
+          }
+          await update({ ...collection, phase: 'stopping', message: 'Fixture stopping' });
+          await displays('Fixture stopping', 'Fixture stopping', material ? 'Fixture stopping' : '', material ? '' : 'Fixture stopping', '');
+          assert.equal(await popupButton.isDisabled(), true);
+          assert.equal(await floatingButton.isDisabled(), true);
+          await update({ id: 'build-' + entry.name, kind: entry.kind, phase: 'building',
+            message: `Creazione ${entry.kind.toUpperCase()} in corso…` });
+          const build = entry.messages[language === 'en' ? 1 : 0];
+          await displays(build, build, '', '', '');
+          assert.equal(await popupButton.isDisabled(), true);
+          assert.equal(await floatingButton.isDisabled(), true);
+          await update(null);
+          await displays('', '', '', '', '');
+          assert.equal(await popupButton.isEnabled(), true);
+          assert.equal(await floatingButton.isEnabled(), true);
+          ++count;
+        }
+        // A genuine start error still belongs next to the button or in the footer.
+        for (const page of [popup, floating]) await page.evaluate(() => { window.__rejectExport = true; });
+        await popup.locator('#exportCourseMaterials').click();
+        await floating.locator('[data-action="materials"]').click();
+        await popup.waitForFunction(() => /Ricarica|Reload/.test(document.querySelector('#materialsStatus').textContent));
+        await floating.waitForFunction(() => {
+          const status = document.querySelector('#studywing-floating-menu-host').shadowRoot.querySelector('[data-role="status"]');
+          return status.dataset.error === 'true' && Boolean(status.textContent);
+        });
+        console.log(`PASS: ${extensionTheme || style}/${language}, four formats in both menus`);
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log(`PASS: ${count} format/theme/language combinations in both menus, with cancellation and start errors`);
+}
+
+async function checkCommissionYear() {
+  let count = 0;
+  for (const [style, extensionTheme] of [['standard', null], ['gaming', null], ['standard', 'christmas']]) {
+    for (const language of ['it', 'en']) for (const theme of ['light', 'dark']) {
+      const fixture = await pair(style, 'small', theme, 'pegaso', 'reduce', {
+        extensionTheme, plumePilotLanguage: language, commissionCheckEnabled: true,
+      });
+      const { popup, floating, context, set } = fixture;
+      try {
+        const menus = [
+          { page: popup, exams: '#examsTab', toggle: '#confirmedExamsToggle', sound: '#notificationSound' },
+          { page: floating, exams: '[data-tab="exams"]', toggle: '[data-action="toggle-confirmed"]', sound: '[data-setting="notification-sound"]' },
+        ];
+        for (const { page, exams, toggle } of menus) {
+          await page.locator(exams).click();
+          const disclosure = page.locator(toggle);
+          if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click();
+        }
+        for (const size of ['small', 'medium', 'large']) {
+          await set({ menuSize: size });
+          for (const { page, toggle, sound: soundSelector } of menus) {
+            const year = page.locator('[data-role="commission-year"]');
+            await year.locator('option[value="2026"]').waitFor({ state: 'attached' });
+            await page.waitForFunction(({ size, popup }) =>
+              (popup ? document.documentElement : document.getElementById('studywing-floating-menu-host'))?.dataset.menuSize === size,
+            { size, popup: page === popup });
+            await page.locator(toggle).press('Tab');
+            const styles = await year.evaluate((select, { soundSelector, toggle }) => {
+              const root = select.getRootNode();
+              const sound = root.querySelector(soundSelector);
+              const focus = getComputedStyle(select);
+              const gap = select.getBoundingClientRect().top - root.querySelector(toggle).getBoundingClientRect().bottom;
+              const properties = ['appearance', 'borderRadius', 'borderTopColor', 'backgroundColor',
+                'backgroundImage', 'fontSize', 'fontFamily', 'colorScheme'];
+              const style = element => properties.map(property => getComputedStyle(element)[property]);
+              return { year: style(select), sound: style(sound), label: select.labels[0]?.querySelector("span")?.textContent.trim(),
+                defaultLabel: select.options[0]?.textContent, value: select.value,
+                focused: select.matches(':focus-visible') && focus.outlineStyle !== 'none',
+                gap, outlineSpace: parseFloat(focus.outlineWidth) + parseFloat(focus.outlineOffset) };
+            }, { soundSelector, toggle });
+            assert.ok(styles.focused, 'Year displays its keyboard focus outline');
+            assert.ok(styles.gap - styles.outlineSpace >= 4, 'Year focus outline clears the Loaded results toggle');
+            assert.deepEqual(styles.year, styles.sound);
+            assert.equal(styles.label, language === 'it' ? 'Anno' : 'Year');
+            assert.equal(styles.defaultLabel, language === 'it' ? 'Tutti gli anni' : 'All years');
+            assert.equal(styles.value, 'all');
+          }
+          count++;
+        }
+      } finally { await context.close(); }
+    }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log(`PASS: ${count} Year/Sound style and focus spacing combinations in both menus`);
+}
+
 try {
-  if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();
+  if (commissionYearOnly) await checkCommissionYear();
+  else if (exportProgressOnly) await checkExportProgress();
+  else if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();
   else if (process.argv.includes('--christmas-only')) await checkChristmasThemes();
   else {
     await checkActionAnimation();

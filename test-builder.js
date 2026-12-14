@@ -16,15 +16,15 @@
   const missingList = document.getElementById("missingList");
   let job = null;
   const imageCache = new Map();
+  let readImage;
   const reportedImageFailures = new Set();
 
   const rgb255 = (values) => PDFLib.rgb(...values.map((value) => value / 255));
   const filenameBase = (value) => String(value || "corso")
     .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "corso";
-  const storageGet = (key) => new Promise((resolve, reject) => chrome.storage.local.get(key, (result) =>
-    chrome.runtime.lastError ? reject(new Error(chrome.runtime.lastError.message)) : resolve(result[key])));
-  const storageRemove = (key) => new Promise((resolve) => chrome.storage.local.remove(key, resolve));
+  const builder = globalThis.PlumePilotBuilderOperation;
+  let activeOperationId = null;
   const download = (blob, filename) => {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -32,7 +32,10 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   };
   const claimCollectionAchievement = () => chrome.runtime.sendMessage({ type:"STUDYWING_ACHIEVEMENT_CLAIM", achievementId:"create-test-collection" }, (result) => {
-    if (!chrome.runtime.lastError && result?.accepted && document.documentElement.dataset.visualStyle === "gaming") setBusy(false, t`Raccolta creata · Traguardo completato: +${result.awardedExp} EXP.`, 100);
+    if (!chrome.runtime.lastError && result?.accepted && !pdfButton.disabled &&
+        document.documentElement.dataset.visualStyle === "gaming") {
+      status.textContent = t`Raccolta creata · Traguardo completato: +${result.awardedExp} EXP.`;
+    }
   });
   const setBusy = (busy, message, percent = 0) => {
     pdfButton.disabled = busy; htmlButton.disabled = busy;
@@ -80,24 +83,9 @@
     const url = typeof image?.url === "string" ? image.url : "";
     if (!url) return Promise.reject(new Error("INVALID_IMAGE_URL"));
     if (imageCache.has(url)) return imageCache.get(url);
-    const request = (async () => {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`HTTP_${response.status}`);
-      const declaredLength = Number(response.headers?.get?.("content-length"));
-      if (Number.isFinite(declaredLength) && declaredLength > 8 * 1024 * 1024) {
-        throw new Error("IMAGE_TOO_LARGE");
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw new Error("INVALID_IMAGE_SIZE");
-      const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
-      const png = bytes.length >= 8 &&
-        bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-        bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
-      if (!jpeg && !png) throw new Error("UNSUPPORTED_IMAGE_DATA");
-      const mime = jpeg ? "image/jpeg" : "image/png";
-      return { bytes, mime, dataUrl:bytesToDataUrl(bytes, mime) };
-    })().catch((error) => {
-      imageCache.delete(url);
+    const request = readImage(url).then(({ bytes, mediaType: mime }) =>
+      ({ bytes, mime, dataUrl:bytesToDataUrl(bytes, mime) })
+    ).catch(error => {
       reportImageFailure(image);
       throw error;
     });
@@ -322,9 +310,9 @@
     pages.forEach((item, index) => item.drawText(`${index + 1} / ${pages.length}`, { x:A4[0]-MARGIN-28, y:24, size:8.5, font:regular, color:rgb255(COLORS.muted) }));
     setBusy(true, t`Finalizzazione del PDF…`, 90);
     const bytes = await documentPdf.save({ useObjectStreams:true, addDefaultPage:false });
-    download(new Blob([bytes], { type:"application/pdf" }), `${filenameBase(job.courseTitle)}-test-autovalutazione.pdf`);
-    setBusy(false, t`PDF creato e scaricato.`, 100);
-    claimCollectionAchievement();
+    return { blob: new Blob([bytes], { type:"application/pdf" }),
+      filename: `${filenameBase(job.courseTitle)}-test-autovalutazione.pdf`,
+      message: t`PDF creato e scaricato.` };
   }
 
   async function interactiveHtml(locale = globalThis.PlumePilotLanguage?.current || "it") {
@@ -400,31 +388,55 @@ ${runtimeSource}
     </script></body></html>`;
   }
 
-  htmlButton.addEventListener("click", async () => {
+  async function buildHtml() {
     pdfButton.disabled = htmlButton.disabled = true;
     await globalThis.PlumePilotLanguage?.load();
     setBusy(true, t`Preparazione delle immagini per il quiz offline…`, 20);
+    const html = await interactiveHtml();
+    return { blob: new Blob([html], { type:"text/html;charset=utf-8" }),
+      filename: `${filenameBase(job.courseTitle)}-quiz-interattivo.html`,
+      message: t`Quiz HTML creato e scaricato. Funziona anche offline.` };
+  }
+
+  async function exportCollection(build) {
+    if (activeOperationId || pdfButton.disabled || htmlButton.disabled) return;
+    pdfButton.disabled = htmlButton.disabled = true;
+    let downloaded = false;
     try {
-      const html = await interactiveHtml();
-      download(new Blob([html], { type:"text/html;charset=utf-8" }), `${filenameBase(job.courseTitle)}-quiz-interattivo.html`);
-      setBusy(false, t`Quiz HTML creato e scaricato. Funziona anche offline.`, 100);
-      claimCollectionAchievement();
+      const response = await builder.request({ type: "PEGASO_ACQUIRE_OPERATION", kind: "tests" });
+      if (!response?.accepted) throw new Error(t`Impossibile avviare l’operazione.`);
+      activeOperationId = response.operation.id;
+      const resources = job.tests.flatMap(test => test.questions.flatMap(question =>
+        [question, ...question.answers].flatMap(item => item.images || [])));
+      const artifact = await builder.run(activeOperationId, "export-image", resources, async read => {
+        readImage = read;
+        return build();
+      });
+      if (!await builder.commit(activeOperationId)) throw new Error(t`Operazione non trovata.`);
+      download(artifact.blob, artifact.filename);
+      downloaded = true;
+      setBusy(true, artifact.message, 100);
     } catch (error) {
-      console.error("[PlumePilot] Interactive test generation failed:", error);
-      setBusy(false, t`Creazione HTML non riuscita: ${error?.message || t`Errore sconosciuto`}`, 0);
+      setBusy(true, error.message, 0);
+    } finally {
+      const released = await builder.releaseForReuse(activeOperationId);
+      activeOperationId = null;
+      readImage = null;
+      imageCache.clear();
+      if (released) {
+        pdfButton.disabled = htmlButton.disabled = false;
+        if (downloaded) claimCollectionAchievement();
+      } else {
+        status.textContent += " " + t`Rilascio dell’operazione non confermato. Chiudi la finestra di creazione.`;
+      }
     }
-  });
-  pdfButton.addEventListener("click", () => buildPdf().catch((error) => {
-    console.error("[PlumePilot] Test PDF generation failed:", error);
-    setBusy(false, t`Creazione PDF non riuscita: ${error?.message || t`Errore sconosciuto`}`, 0);
-  }));
+  }
+  htmlButton.addEventListener("click", () => exportCollection(buildHtml));
+  pdfButton.addEventListener("click", () => exportCollection(buildPdf));
 
   async function start() {
     if (globalThis.PlumePilotLanguage) await PlumePilotLanguage.initializePage();
-    const jobId = new URLSearchParams(location.search).get("job");
-    if (!jobId) throw new Error(t`Identificativo della raccolta mancante`);
-    const storageKey = `pegasoExportJob:${jobId}`;
-    job = await storageGet(storageKey);
+    job = await builder.claim();
     if (!job?.tests?.length) throw new Error(t`Nessun test raccolto disponibile`);
     title.textContent = job.courseTitle;
     document.title = t`${job.courseTitle} – Raccolta test`;
@@ -434,8 +446,10 @@ ${runtimeSource}
       const li = document.createElement("li"); li.textContent = `${item.chapter}: ${item.reason}`; return li;
     }));
     missingCard.hidden = !(job.missing || []).length;
-    await storageRemove(storageKey);
-    chrome.runtime.sendMessage({ type:"PEGASO_RELEASE_OPERATION", operationId:job.operationId });
+    if (!await builder.releaseForReuse(job.operationId)) {
+      setBusy(true, t`Rilascio dell’operazione non confermato. Chiudi la finestra di creazione.`, 0);
+      return;
+    }
     setBusy(false, t`Raccolta pronta. Puoi scaricare uno o entrambi i formati.`, 100);
   }
   start().catch((error) => {
@@ -443,7 +457,7 @@ ${runtimeSource}
     pdfButton.disabled = true;
     htmlButton.disabled = true;
     if (job?.operationId) {
-      chrome.runtime.sendMessage({ type:"PEGASO_RELEASE_OPERATION", operationId:job.operationId });
+      builder.release(job.operationId);
     }
   });
 })();

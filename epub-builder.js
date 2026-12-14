@@ -10,30 +10,12 @@ const cancelBuildButton = document.getElementById("cancelBuild");
 const buildController = new AbortController();
 let completedDownload = null;
 let operationId = null;
-let storageKey = null;
 let lastOperationMessage = "";
 let lastOperationUpdateAt = 0;
 
 const t = globalThis.PlumePilotLanguage?.translate || ((parts, ...values) => String.raw({ raw: parts }, ...values));
 
-function storageGet(key) {
-  return new Promise((resolve, reject) => {
-    chrome.storage.local.get(key, (result) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-
-      resolve(result[key]);
-    });
-  });
-}
-
-function storageRemove(key) {
-  return new Promise((resolve) => {
-    chrome.storage.local.remove(key, resolve);
-  });
-}
+const builder = globalThis.PlumePilotBuilderOperation;
 
 function updateOperation(message) {
   if (!operationId) {
@@ -47,7 +29,7 @@ function updateOperation(message) {
   lastOperationMessage = message;
   lastOperationUpdateAt = now;
 
-  chrome.runtime.sendMessage({
+  builder.request({
     type: "PEGASO_UPDATE_OPERATION",
     operationId,
     patch: {
@@ -92,39 +74,16 @@ function showFailures(failures) {
     failuresElement.appendChild(item);
   }
 }
-function invalidateFailedMaterialLinks(failures) {
-  const cacheKeys = [
-    ...new Set(
-      failures
-        .map((failure) => failure.cacheKey)
-        .filter((cacheKey) => typeof cacheKey === "string" && cacheKey),
-    ),
-  ];
-  if (!operationId || !cacheKeys.length) return Promise.resolve();
-  return new Promise((resolve) => {
-    chrome.runtime.sendMessage(
-      {
-        type: "PEGASO_INVALIDATE_MATERIAL_CACHE",
-        operationId,
-        cacheKeys,
-      },
-      () => resolve(),
-    );
-  });
-}
 async function start() {
   if (globalThis.PlumePilotLanguage) await PlumePilotLanguage.initializePage();
-  const jobId = new URLSearchParams(location.search).get("job");
-  if (!jobId) throw new Error(t`Identificativo dell’operazione EPUB mancante.`);
-  storageKey = `pegasoExportJob:${jobId}`;
-  const job = await storageGet(storageKey);
+  const job = await builder.claim();
   if (!job || !job.materials || job.materials.length === 0) {
     throw new Error(t`Impossibile trovare le dispense raccolte.`);
   }
   operationId = job.operationId;
   titleElement.textContent = job.courseTitle;
   document.title = t`${job.courseTitle} – Creazione EPUB`;
-  const result = await buildCourseEpub(
+  const result = await builder.run(operationId, "material-pdf", job.materials, (readPdf, signal) => buildCourseEpub(
     job.courseTitle,
     job.materials,
     setProgress,
@@ -132,12 +91,13 @@ async function start() {
       generatorVersion: chrome.runtime.getManifest().version,
       // Approved for 2.35.1; retain an explicit diagnostic fallback.
       regionalPreservation: new URLSearchParams(location.search).get("epubRegional") !== "0",
-      signal: buildController.signal,
+      signal, readPdf,
     },
-  );
+  ), buildController.signal);
   const failures = [...(job.missing || []), ...result.failures];
   showFailures(failures);
-  await invalidateFailedMaterialLinks(result.failures);
+  if (!await builder.commit(operationId)) throw new Error(t`Impossibile creare l’EPUB del corso.`);
+  if (buildController.signal.aborted) throw new DOMException("Cancelled", "AbortError");
   completedDownload = { bytes: result.bytes, filename: result.filename };
   progressBar.style.width = "100%";
   statusElement.textContent = t`EPUB creato con successo.`;
@@ -145,8 +105,7 @@ async function start() {
   cancelBuildButton.hidden = true;
   downloadAgainButton.hidden = false;
   download(result.bytes, result.filename);
-  await storageRemove(storageKey);
-  chrome.runtime.sendMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
+  await builder.release(operationId);
 }
 cancelBuildButton.addEventListener("click", () => {
   if (buildController.signal.aborted) return;
@@ -171,6 +130,5 @@ start().catch(async (error) => {
     : error?.message || "Errore sconosciuto";
   progressBar.style.background = cancelled ? "#d99a24" : "#991b1b";
   cancelBuildButton.hidden = true;
-  if (storageKey) await storageRemove(storageKey);
-  if (operationId) chrome.runtime.sendMessage({ type: "PEGASO_RELEASE_OPERATION", operationId });
+  if (operationId) builder.release(operationId);
 });
