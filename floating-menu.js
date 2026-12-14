@@ -1412,6 +1412,7 @@
       : t`Esporta dispense`;
     ui.materials.disabled =
       (busy && !collectingMaterials) || (collectingMaterials && stopping);
+    menuUx.updateExportBlockHint(ui.materials, collectingMaterials ? null : operation);
     ui.testCollectionLabel.textContent = collectingTests
       ? stopping
         ? t`Interruzione test…`
@@ -1419,6 +1420,7 @@
       : t`Crea raccolta test`;
     ui.testCollection.disabled =
       (busy && !collectingTests) || (collectingTests && stopping);
+    menuUx.updateExportBlockHint(ui.testCollection, collectingTests ? null : operation);
     ui.findFirstIncomplete.disabled = settings.enabled === false || busy;
     const building = operation?.phase === "building";
     const isExportCollection = !building && (operation?.kind === "tests" || operation?.kind === "materials");
@@ -3912,12 +3914,12 @@
           <button class="close" type="button" aria-label="Riduci il menu" title="Riduci">−</button>
         </div>
         <nav class="menu-tabs" data-count="4" role="tablist" aria-label="Sezioni del menu PlumePilot">
-          <button id="studywing-course-tab" class="menu-tab" data-tab="course" type="button" role="tab" aria-selected="true" aria-controls="studywing-course-panel">Corso</button>
-          <button id="studywing-exams-tab" class="menu-tab" data-tab="exams" type="button" role="tab" aria-selected="false" aria-controls="studywing-exams-panel" tabindex="-1">
+          <button id="studywing-course-tab" data-christmas-ornament="baubles" class="menu-tab" data-tab="course" type="button" role="tab" aria-selected="true" aria-controls="studywing-course-panel">Corso</button>
+          <button id="studywing-exams-tab" data-christmas-ornament="gift" class="menu-tab" data-tab="exams" type="button" role="tab" aria-selected="false" aria-controls="studywing-exams-panel" tabindex="-1">
             <span>Esami</span><span class="menu-tab-badge" data-role="exams-tab-badge" hidden>!</span>
           </button>
           <button id="studywing-achievements-tab" class="menu-tab" data-tab="achievements" type="button" role="tab" aria-selected="false" aria-controls="studywing-achievements-panel" tabindex="-1">Traguardi</button>
-          <button id="studywing-preferences-tab" class="menu-tab" data-tab="preferences" type="button" role="tab" aria-selected="false" aria-controls="studywing-preferences-panel" tabindex="-1">Preferenze</button>
+          <button id="studywing-preferences-tab" data-christmas-ornament="star" class="menu-tab" data-tab="preferences" type="button" role="tab" aria-selected="false" aria-controls="studywing-preferences-panel" tabindex="-1">Preferenze</button>
         </nav>
         <button class="ux-operation-banner" data-role="active-operation-banner" type="button" hidden></button>
         <div class="body">

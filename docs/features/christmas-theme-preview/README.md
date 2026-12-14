@@ -26,3 +26,18 @@ Both Christmas menu headers show the shared pixel-art tree.
 La fixture `scripts/check-menu-ux-browser.mjs --christmas-only` rigenera le schermate. I file sono documentazione di collaudo.
 
 Run the `scripts/check-menu-ux-browser.mjs --christmas-only` fixture to regenerate the screenshots. These files document the visual review.
+
+## Decorazioni delle schede / Tab ornaments
+
+| Aspetto e dimensione / Appearance and size | Menu principale / Main menu | Menu fluttuante / Floating menu |
+| --- | --- | --- |
+| Chiaro / Light, Piccolo / Small | [IT](tabs-main-light-small-it.png) · [EN](tabs-main-light-small-en.png) | [IT](tabs-floating-light-small-it.png) · [EN](tabs-floating-light-small-en.png) |
+| Chiaro / Light, Medio / Medium | [IT](tabs-main-light-medium-it.png) · [EN](tabs-main-light-medium-en.png) | [IT](tabs-floating-light-medium-it.png) · [EN](tabs-floating-light-medium-en.png) |
+| Chiaro / Light, Grande / Large | [IT](tabs-main-light-large-it.png) · [EN](tabs-main-light-large-en.png) | [IT](tabs-floating-light-large-it.png) · [EN](tabs-floating-light-large-en.png) |
+| Scuro / Dark, Piccolo / Small | [IT](tabs-main-dark-small-it.png) · [EN](tabs-main-dark-small-en.png) | [IT](tabs-floating-dark-small-it.png) · [EN](tabs-floating-dark-small-en.png) |
+| Scuro / Dark, Medio / Medium | [IT](tabs-main-dark-medium-it.png) · [EN](tabs-main-dark-medium-en.png) | [IT](tabs-floating-dark-medium-it.png) · [EN](tabs-floating-dark-medium-en.png) |
+| Scuro / Dark, Grande / Large | [IT](tabs-main-dark-large-it.png) · [EN](tabs-main-dark-large-en.png) | [IT](tabs-floating-dark-large-it.png) · [EN](tabs-floating-dark-large-en.png) |
+
+La fixture `scripts/check-menu-ux-browser.mjs --christmas-polish-only` rigenera le schermate delle schede con il badge Esami e verifica i messaggi localizzati quando un’esportazione è in corso.
+
+The `scripts/check-menu-ux-browser.mjs --christmas-polish-only` fixture regenerates the tab screenshots with the Exams badge and checks localized hints while an export is in progress.

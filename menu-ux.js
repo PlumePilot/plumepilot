@@ -8,6 +8,24 @@
     return localized(labels[position]);
   }
 
+  function updateExportBlockHint(button, operation) {
+    const labels = { tests: "Raccolta dei test", materials: "Raccolta delle dispense",
+      pdf: "Preparazione del PDF", epub: "Preparazione dell’EPUB" };
+    const label = button.disabled && operation && Object.hasOwn(labels, operation.kind)
+      ? localized(labels[operation.kind]) : "";
+    const target = button.closest(".action-row, [data-menu-item]");
+    if (label) {
+      const hint = t`Non disponibile mentre è in corso: ${label}.`;
+      target.dataset.exportBlocked = "";
+      target.title = hint;
+      button.setAttribute("aria-description", hint);
+    } else if (target.hasAttribute("data-export-blocked")) {
+      delete target.dataset.exportBlocked;
+      target.removeAttribute("title");
+      button.removeAttribute("aria-description");
+    }
+  }
+
   let sharedStyles;
   function loadSharedStyles(style, url) {
     // Fetch in the content-script context rather than relying on a page-owned
@@ -394,5 +412,6 @@
   }
 
   globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, courseProgressPositionLabel, bindCourseNavigation,
-    bindExpansionScroll, loadSharedStyles, ensureGamingFont, operationProgressText, applyActionLayout, createActionAnimations, bindLayoutEditor, filterCommissionYears });
+    bindExpansionScroll, loadSharedStyles, ensureGamingFont, operationProgressText, applyActionLayout, createActionAnimations,
+    bindLayoutEditor, filterCommissionYears, updateExportBlockHint });
 })();

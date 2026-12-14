@@ -96,7 +96,8 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       if(message.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')return {accepted:true,status:status()};
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
       if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') return {
-        accepted: true, commissionExams: [{ exam_id: 1, title_exam: 'Fixture exam',
+        accepted: true, commissionUnseenExamIds: window.__swStore.commissionUnseenExamIds ?? [],
+        commissionExams: [{ exam_id: 1, title_exam: 'Fixture exam',
           result: 'caricato-promosso', date_exam: '2026-03-04' }],
       };
       if(message.type==='STUDYWING_SOUND_PREVIEW') return {accepted:true,played:true};
@@ -134,7 +135,16 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
   if(style==='gaming')await floating.waitForFunction(()=>[...document.fonts].some(font=>
     font.family==='Pixelify Sans'&&font.status==='loaded'));
   await floating.evaluate(()=>document.fonts.ready);
-  return {popup,floating,context,set:async values=>await popup.evaluate(values=>chrome.storage.local.set(values),values)};
+  let operationRevision = 0;
+  async function set(values) {
+    // Model the background response plus its invalidation signal. Menus no
+    // longer take operation authority from a storage value.
+    if (Object.hasOwn(values, 'pegasoActiveOperation') && !Object.hasOwn(values, 'pegasoOperationChanged')) {
+      values = { ...values, pegasoOperationChanged: ++operationRevision };
+    }
+    await popup.evaluate(values => chrome.storage.local.set(values), values);
+  }
+  return { popup, floating, context, set };
 }
 
 async function checkPresentation(page, scope, style, size) {
@@ -645,6 +655,96 @@ async function checkChristmasThemes() {
   console.log('PASS: Christmas light/dark, three sizes, IT/EN, contrast, synchronized selection, system appearance, fallback, and preserved Gaming data');
 }
 
+async function checkChristmasPolish() {
+  for (const size of ['small', 'medium', 'large']) for (const appearance of ['light', 'dark']) {
+    for (const language of ['it', 'en']) {
+      const { popup, floating, context, set } = await pair('standard', size, appearance, 'pegaso', 'reduce', {
+        plumePilotLanguage: language, extensionTheme: 'christmas', commissionCheckEnabled: true,
+        commissionUnseenExamIds: Array.from({ length: 10 }, (_, index) => String(index + 1)),
+      });
+      try {
+        for (const [page, tablist] of [[popup, '.popup-tabs'], [floating, '.menu-tabs']]) {
+          const tabs = page.locator(tablist);
+          const badge = tabs.locator('.tab-badge, .menu-tab-badge');
+          await badge.waitFor();
+          assert.equal(await badge.textContent(), '9+');
+          const placements = await tabs.locator('[data-christmas-ornament]').evaluateAll(nodes => {
+            const box = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height });
+            const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+            return nodes.map(node => {
+              const style = getComputedStyle(node, '::before');
+              const tab = node.getBoundingClientRect();
+              const scale = new DOMMatrixReadOnly(style.transform);
+              const rect = box(tab.left + parseFloat(style.left), tab.top + parseFloat(style.top),
+                parseFloat(style.width) * scale.a, parseFloat(style.height) * scale.d);
+              const badge = node.querySelector('.tab-badge, .menu-tab-badge');
+              const range = document.createRange();
+              range.selectNodeContents(node.firstElementChild || node);
+              return {
+                kind: node.dataset.christmasOrnament,
+                width: rect.right - rect.left, height: rect.bottom - rect.top,
+                clear: style.clipPath !== 'none' && rect.right <= tab.right && rect.bottom <= tab.bottom &&
+                  !overlaps(rect, range.getBoundingClientRect()) && (!badge || !overlaps(rect, badge.getBoundingClientRect())),
+              };
+            });
+          });
+          const pixels = { small: 10, medium: 12, large: 16 }[size];
+          assert.deepEqual(placements, ['baubles', 'gift', 'star'].map(kind => {
+            const length = page === floating && size === 'small' && kind === 'star' ? 9 : pixels;
+            return { kind, width: length, height: length, clear: true };
+          }),
+            `${tablist} ${size} ${appearance} ${language}`);
+          await tabs.screenshot({ path: `${output}/tabs-${page === popup ? 'main' : 'floating'}-${appearance}-${size}-${language}.png` });
+        }
+        if (size !== 'medium' || appearance !== 'light') continue;
+        const operation = { id: 'fixture', kind: 'materials', phase: 'collecting', sourceTabId: 1 };
+        await set({ pegasoActiveOperation: operation });
+        for (const [page, tests, materials] of [[popup, '#createTestCollection', '#exportCourseMaterials'],
+          [floating, '[data-action="test-collection"]', '[data-action="materials"]']]) {
+          const blocked = page.locator(tests);
+          const stop = page.locator(materials);
+          const expected = language === 'it' ? 'Non disponibile mentre è in corso: Raccolta delle dispense.'
+            : 'Unavailable while this is in progress: Handout collection.';
+          await blocked.and(page.locator('[aria-description]')).waitFor();
+          assert.equal(await blocked.isDisabled(), true);
+          assert.equal(await blocked.getAttribute('aria-description'), expected);
+          assert.equal(await stop.isEnabled(), true);
+          assert.equal(await stop.getAttribute('aria-description'), null);
+          await blocked.scrollIntoViewIfNeeded();
+          const hitTitle = await blocked.evaluate(node => {
+            const rect = node.getBoundingClientRect();
+            return node.getRootNode().elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+              ?.closest('[title]')?.title;
+          });
+          assert.equal(hitTitle, expected);
+        }
+        await set({ pegasoActiveOperation: { ...operation, kind: 'pdf', phase: 'building' } });
+        for (const page of [popup, floating]) {
+          await page.locator('[data-export-blocked]').nth(1).waitFor();
+          assert.equal(await page.locator('[data-export-blocked]').count(), 2);
+          assert.match(await page.locator('[data-export-blocked]').first().getAttribute('title'),
+            language === 'it' ? /Preparazione del PDF/ : /PDF preparation/);
+        }
+        for (const next of [{ ...operation, kind: 'objectives', phase: 'running' }, null]) {
+          await set({ pegasoActiveOperation: next });
+          for (const page of [popup, floating]) await page.locator('[data-export-blocked]').first().waitFor({ state: 'detached' });
+        }
+        for (const style of ['standard', 'gaming']) {
+          await set({ extensionTheme: null, visualStyle: style });
+          for (const page of [popup, floating]) {
+            assert.deepEqual(await page.locator('[role="tab"]').evaluateAll(nodes =>
+              nodes.map(node => getComputedStyle(node, '::before').content)), ['none', 'none', 'none', 'none']);
+          }
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log('PASS: Christmas ornaments, all sizes and languages, clear Exams badge, and localized export-lock hints');
+}
+
 async function checkNotificationSounds() {
   for (const [style, language, extensionTheme] of [
     ['standard', 'it', null], ['gaming', 'en', null], ['standard', 'en', 'christmas'],
@@ -849,6 +949,7 @@ try {
   if (commissionYearOnly) await checkCommissionYear();
   else if (exportProgressOnly) await checkExportProgress();
   else if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();
+  else if (process.argv.includes('--christmas-polish-only')) await checkChristmasPolish();
   else if (process.argv.includes('--christmas-only')) await checkChristmasThemes();
   else {
     await checkActionAnimation();
