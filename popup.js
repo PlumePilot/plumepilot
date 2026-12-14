@@ -968,6 +968,7 @@
       : t`Esporta dispense`;
     exportCourseMaterialsButton.disabled =
       (busy && !collectingMaterials) || (collectingMaterials && stopping);
+    menuUx.updateExportBlockHint(exportCourseMaterialsButton, collectingMaterials ? null : operation);
     turboTestsButton.dataset.running = String(turbo);
     turboTestsButtonLabel.textContent = turbo
       ? stopping
@@ -995,6 +996,7 @@
       : t`Crea raccolta test`;
     createTestCollectionButton.disabled =
       (busy && !collectingTests) || (collectingTests && stopping);
+    menuUx.updateExportBlockHint(createTestCollectionButton, collectingTests ? null : operation);
     testCollectionStatus.textContent =
       operation?.kind === "tests"
         ? localized(operation.message) || t`Raccolta dei test in corso…`

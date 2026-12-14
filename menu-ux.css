@@ -414,6 +414,47 @@ html[data-menu-size] :is(.tab-button, .preference-macro-summary),
   image-rendering: pixelated;
   pointer-events: none;
 }
+/* Stepped silhouettes stay in the tab's top corner without taking layout space. */
+:root[data-extension-theme="christmas"] [data-christmas-ornament],
+:host([data-extension-theme="christmas"]) [data-christmas-ornament] { position: relative; }
+
+:root[data-extension-theme="christmas"] [data-christmas-ornament]::before,
+:host([data-extension-theme="christmas"]) [data-christmas-ornament]::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 3px;
+  width: 8px;
+  height: 8px;
+  background: var(--christmas-tab-ornament);
+  clip-path: var(--christmas-tab-shape);
+  pointer-events: none;
+}
+
+[data-christmas-ornament="baubles"] {
+  --christmas-tab-shape: path("M1 0H2V2H3V3H4V5H3V6H1V5H0V3H1Z M5 1H6V3H7V4H8V6H7V7H5V6H4V4H5Z");
+  --christmas-tab-ornament: linear-gradient(#e0a430 0 2px, transparent 2px) left / 4px 8px no-repeat,
+    linear-gradient(#e0a430 0 3px, transparent 3px) right / 4px 8px no-repeat,
+    linear-gradient(90deg, #c64360 0 50%, #278d69 50%);
+}
+[data-christmas-ornament="gift"] {
+  --christmas-tab-shape: polygon(25% 0, 37.5% 0, 37.5% 12.5%, 62.5% 12.5%, 62.5% 0,
+    75% 0, 75% 25%, 100% 25%, 100% 50%, 87.5% 50%, 87.5% 87.5%, 12.5% 87.5%, 12.5% 50%, 0 50%, 0 25%, 25% 25%);
+  --christmas-tab-ornament: linear-gradient(90deg, transparent 37.5%, #ffc764 37.5% 62.5%, transparent 62.5%),
+    linear-gradient(#ffc764 25%, #d54d65 25% 50%, #ac3452 50%);
+}
+[data-christmas-ornament="star"] {
+  --christmas-tab-shape: polygon(37.5% 0, 62.5% 0, 62.5% 25%, 100% 25%, 100% 50%, 75% 50%,
+    75% 87.5%, 62.5% 87.5%, 62.5% 75%, 37.5% 75%, 37.5% 87.5%, 25% 87.5%, 25% 50%, 0 50%, 0 25%, 37.5% 25%);
+  --christmas-tab-ornament: linear-gradient(#ffc764 50%, #d68c28 50%);
+}
+
+:root[data-extension-theme="christmas"][data-menu-size="small"] [data-christmas-ornament="star"]::before,
+:host([data-extension-theme="christmas"][data-menu-size="small"]) [data-christmas-ornament="star"]::before {
+  width: 6px;
+  height: 6px;
+}
+
 :root[data-extension-theme="christmas"] :is(.tab-badge, .course-progress-threshold-marker),
 :host([data-extension-theme="christmas"]) :is(.menu-tab-badge, .notification-badge, .course-progress-threshold-marker) {
   background: var(--xmas-red);

@@ -26,3 +26,14 @@ Both Christmas menu headers show the shared pixel-art tree.
 La fixture `scripts/check-menu-ux-browser.mjs --christmas-only` rigenera le schermate. I file sono documentazione di collaudo.
 
 Run the `scripts/check-menu-ux-browser.mjs --christmas-only` fixture to regenerate the screenshots. These files document the visual review.
+
+## Decorazioni delle schede / Tab ornaments
+
+| Aspetto e dimensione / Appearance and size | Menu principale / Main menu | Menu fluttuante / Floating menu |
+| --- | --- | --- |
+| Chiaro, piccolo / Light, small | [IT](tabs-main-light-small-it.png) | [IT](tabs-floating-light-small-it.png) |
+| Scuro, grande / Dark, large | [EN](tabs-main-dark-large-en.png) | [EN](tabs-floating-dark-large-en.png) |
+
+La fixture `scripts/check-menu-ux-browser.mjs --christmas-polish-only` rigenera le schermate delle schede con il badge Esami e verifica i messaggi localizzati quando un’esportazione è in corso.
+
+The `scripts/check-menu-ux-browser.mjs --christmas-polish-only` fixture regenerates the tab screenshots with the Exams badge and checks localized hints while an export is in progress.
