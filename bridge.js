@@ -61,7 +61,8 @@
   let commissionCheckTimer = null;
   let currentCommissionLeaseId = null;
   let currentCommissionLeaseExpiresAt = 0;
-  let commissionWaitingForAuth = false;
+  let commissionWaitingForAuth = true;
+  let commissionAuthProbe = 0;
   let commissionGeneration = crypto.randomUUID?.();
   let academicGeneration = crypto.randomUUID?.();
   let commissionClaimInFlight = false;
@@ -85,6 +86,8 @@
     }
   }
 
+  const COMMISSION_AUTH_QUERY = "STUDYWING_COMMISSION_AUTH_QUERY";
+  const COMMISSION_AUTH_STATUS = "STUDYWING_COMMISSION_AUTH_STATUS";
   const COMMISSION_RESPONSE = "STUDYWING_COMMISSION_EXAMS_RESPONSE";
   const COMMISSION_REQUEST = "STUDYWING_COMMISSION_EXAMS_REQUEST";
   const COMMISSION_CANCEL = "STUDYWING_COMMISSION_EXAMS_CANCEL";
@@ -121,6 +124,12 @@
 
   function pageIsVisible() {
     return document.visibilityState !== "hidden";
+  }
+
+  function queryCommissionAuthorization() {
+    if (!commissionCheckEnabled || !pageIsVisible()) return;
+    // A same-document status check carries no credential and takes no lease.
+    window.postMessage({ type: COMMISSION_AUTH_QUERY, probe: ++commissionAuthProbe }, location.origin);
   }
 
   function scheduleCommissionCheck(delayMs = 0) {
@@ -215,6 +224,7 @@
   }
 
   function invalidateCommissionObservation() {
+    commissionAuthProbe++;
     commissionGeneration = crypto.randomUUID?.();
     cancelCommissionCheck();
     operationMessage({ type: "PEGASO_COMMISSION_OBSERVATION_REVOKE" });
@@ -225,8 +235,11 @@
     if (!commissionCheckEnabled || !pageIsVisible() || !leaseId ||
         payload?.requestId !== leaseId || payload.platformId !== PLATFORM_ID) return;
     if (payload.error) {
-      if (payload.error === "AUTH_UNAVAILABLE") commissionWaitingForAuth = true;
+      const needsAuthorization = payload.error === "AUTH_UNAVAILABLE";
+      if (needsAuthorization) commissionWaitingForAuth = true;
       releaseCommissionLease();
+      // Authorization may have arrived while the check was in flight.
+      if (needsAuthorization) queryCommissionAuthorization();
       return;
     }
     if (!Array.isArray(payload.exams) || payload.exams.length > 200) return;
@@ -340,7 +353,7 @@
           enabled: result.enabled !== false || result.courseProgressOverlayEnabled === true }, "*");
         if (initialSync) {
           commissionCheckEnabled = result.commissionCheckEnabled === true;
-          if (commissionCheckEnabled) scheduleCommissionCheck(0);
+          if (commissionCheckEnabled) queryCommissionAuthorization();
         }
       },
     );
@@ -487,8 +500,16 @@
       );
       return;
     }
+    if (event.data.type === COMMISSION_AUTH_STATUS &&
+        event.data.probe === commissionAuthProbe && commissionCheckEnabled && pageIsVisible()) {
+      commissionWaitingForAuth = event.data.available !== true;
+      if (!commissionWaitingForAuth) scheduleCommissionCheck(0);
+      return;
+    }
     if (event.data.type === "STUDYWING_COMMISSION_AUTH_AVAILABLE") {
       if (commissionWaitingForAuth) {
+        // Ignore a pending status snapshot taken before the readiness event.
+        commissionAuthProbe++;
         commissionWaitingForAuth = false;
         scheduleCommissionCheck(0);
       }
@@ -507,7 +528,7 @@
       invalidateCommissionObservation();
       operationMessage({ type: "PEGASO_SOURCE_PAGE_READY" });
       chrome.runtime.sendMessage({ type: "PEGASO_COURSE_PROGRESS_STATUS", status: null }, () => void chrome.runtime.lastError);
-      scheduleCommissionCheck(0);
+      if (event.data.type === "STUDYWING_ACADEMIC_VISIT_CHANGED") queryCommissionAuthorization();
       return;
     }
     if (event.data.type === "PEGASO_AUTONEXT_STATE_REQUEST") {
@@ -706,19 +727,16 @@
     }
     if (changes.commissionCheckEnabled) {
       commissionCheckEnabled = changes.commissionCheckEnabled.newValue === true;
-      if (commissionCheckEnabled) {
-        commissionWaitingForAuth = false;
-        scheduleCommissionCheck(0);
-      } else invalidateCommissionObservation();
+      if (commissionCheckEnabled) queryCommissionAuthorization();
+      else invalidateCommissionObservation();
     }
-    if (changes.commissionEnabledAt) scheduleCommissionCheck(0);
+    if (changes.commissionEnabledAt) queryCommissionAuthorization();
   });
   document.addEventListener("visibilitychange", () => {
-    if (pageIsVisible()) scheduleCommissionCheck(0);
+    if (pageIsVisible()) queryCommissionAuthorization();
     else invalidateCommissionObservation();
   });
   window.addEventListener("pagehide", invalidateCommissionObservation);
-  window.addEventListener("focus", () => {
-    if (commissionCheckEnabled && pageIsVisible()) scheduleCommissionCheck(0);
-  });
+  window.addEventListener("focus", queryCommissionAuthorization);
+  window.addEventListener("pageshow", queryCommissionAuthorization);
 })();

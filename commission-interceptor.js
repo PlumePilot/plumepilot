@@ -15,6 +15,8 @@
   const PAGE_LESSON_SNAPSHOT = "STUDYWING_PAGE_LESSON_SNAPSHOT";
   const AUTH_RETIRED = "STUDYWING_AUTH_CONTEXT_RETIRED";
   const VISIT_CHANGED = "STUDYWING_ACADEMIC_VISIT_CHANGED";
+  const COMMISSION_AUTH_QUERY = "STUDYWING_COMMISSION_AUTH_QUERY";
+  const COMMISSION_AUTH_STATUS = "STUDYWING_COMMISSION_AUTH_STATUS";
   const AUTH_AVAILABLE = "STUDYWING_COMMISSION_AUTH_AVAILABLE";
   const AUTH_IDLE = "STUDYWING_AUTH_CREDENTIAL_IDLE";
   const PLATFORM_API_ORIGINS = Object.freeze([
@@ -796,6 +798,16 @@
     if (event.data.type === "STUDYWING_PROGRESS_OBSERVATION_POLICY") {
       observeProgress = event.data.enabled === true;
       if (!observeProgress) courseOutlines.clear();
+      return;
+    }
+    if (event.data.type === COMMISSION_AUTH_QUERY && Number.isSafeInteger(event.data.probe)) {
+      checkVisit();
+      // Report readiness only. A successful provider observation and the
+      // existing commission lease still govern the real request.
+      window.postMessage({
+        type: COMMISSION_AUTH_STATUS, probe: event.data.probe,
+        available: commissionAuthorized && Boolean(bearerToken) && typeof originalFetch === "function",
+      }, window.location.origin || "*");
       return;
     }
     if (event.data.type === REQUEST_MESSAGE) {

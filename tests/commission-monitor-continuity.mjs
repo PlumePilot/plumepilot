@@ -99,6 +99,8 @@ function fixture({ firefox = false } = {}) {
     { id: "fixture", url: extension + "popup.html", incognito: false });
   let response = () => ({ status: 200, commission: "in attesa" });
   let dropResult = false;
+  let dropReady = false;
+  let holdClaimReply;
 
   function page(id, path = "/home") {
     const location = new URL("https://lms.pegaso.multiversity.click" + path);
@@ -111,6 +113,10 @@ function fixture({ firefox = false } = {}) {
     Object.assign(window, {
       top: window, location, navigation: firefox ? undefined : new EventTarget(),
       postMessage(data) {
+        if (dropReady && data.type === "STUDYWING_COMMISSION_AUTH_AVAILABLE") {
+          dropReady = false;
+          return;
+        }
         if (dropResult && data.type === "STUDYWING_COMMISSION_EXAMS_RESPONSE") {
           dropResult = false;
           return;
@@ -143,7 +149,16 @@ function fixture({ firefox = false } = {}) {
         commands.push(message.type);
         const sender = { id: "fixture", frameId: 0, url: location.href, tab: { ...metadata },
           ...(!firefox && { documentId }) };
-        void reply(message, sender).then(callback);
+        const held = message.type === "PEGASO_COMMISSION_CHECK_CLAIM" ? holdClaimReply : null;
+        if (held) holdClaimReply = undefined;
+        void reply(message, sender).then(async response => {
+          if (held) {
+            assert.equal(response.accepted, true);
+            held.claimed.resolve();
+            await held.resume.promise;
+          }
+          callback?.(response);
+        });
       },
     };
     class XMLHttpRequest extends EventTarget {
@@ -185,6 +200,12 @@ function fixture({ firefox = false } = {}) {
   return { page, local, requests, signals, commands, advance, observe, now: () => now,
     setResponse(fn) { response = fn; },
     dropNextResult() { dropResult = true; },
+    dropNextReady() { dropReady = true; },
+    holdNextClaim() {
+      const claimed = Promise.withResolvers(), resume = Promise.withResolvers();
+      holdClaimReply = { claimed, resume };
+      return { claimed: claimed.promise, resume: resume.resolve };
+    },
     async enabled(value) { await chrome.storage.local.set({ commissionCheckEnabled: value }); await advance(0); },
   };
 }
@@ -211,14 +232,14 @@ for (const firefox of [false, true]) {
   });
 }
 
-test("unavailable authorization releases its lease and wakes on later successful authenticated traffic", async () => {
+test("a fresh home without authenticated traffic takes no lease and wakes on successful authentication", async () => {
   const f = fixture(), source = f.page(1);
   await f.enabled(true);
   await f.advance(3 * minute);
   await source.tell();
   assert.equal(f.requests.length, 0);
-  assert.equal(f.commands.filter(type => type === "PEGASO_COMMISSION_CHECK_CLAIM").length, 1);
-  assert.ok(f.commands.includes("PEGASO_COMMISSION_CHECK_RELEASE"));
+  assert.equal(f.commands.filter(type => type === "PEGASO_COMMISSION_CHECK_CLAIM").length, 0);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, null);
   await source.authenticate("unavailable", 401);
   assert.equal(f.requests.length, 0);
   await source.authenticate();
@@ -316,4 +337,87 @@ test("idle retention expires and session rotation fences a pending response", as
   old.resolve({ status: 200, commission: "in attesa" });
   await f.advance(0);
   assert.equal((await f.observe()).commissionExams[0].commission, "accettato");
+});
+
+
+test("home visibility restores ready authorization even if the readiness event was missed", async () => {
+  const f = fixture({ firefox: true }), home = f.page(1);
+  await f.enabled(true);
+  await f.advance(minute);
+  await home.visible(false);
+  f.dropNextReady();
+  await home.authenticateXhr();
+  await home.visible(true);
+  await f.advance(0);
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+  await f.advance(10 * minute + 250);
+  assert.equal(f.requests.length, 2);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("returning home in the same document can re-enable monitoring with existing authorization", async () => {
+  const f = fixture(), source = f.page(1, "/videolezioni/course-one");
+  await source.authenticate();
+  await f.enabled(true);
+  assert.equal(f.requests.length, 1);
+  await f.enabled(false);
+  await source.navigate("/home");
+  await source.tell();
+  await f.advance(2 * minute);
+  await f.enabled(true);
+  assert.equal(f.requests.length, 2);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("a fresh home document does not borrow authorization from another tab", async () => {
+  const f = fixture(), old = f.page(1, "/videolezioni/course-one");
+  await old.authenticate();
+  await old.visible(false);
+  const home = f.page(2);
+  await home.tell();
+  await f.enabled(true);
+  assert.equal(f.requests.length, 0);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, null);
+  await home.authenticate();
+  await f.advance(0);
+  assert.deepEqual(f.requests.map(({ id }) => id), [2]);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("home visibility after idle expiration waits for fresh authorization and then restores cadence", async () => {
+  const f = fixture(), home = f.page(1);
+  await home.authenticate();
+  await f.enabled(true);
+  const first = (await f.observe()).commissionExamsCapturedAt;
+  await home.visible(false);
+  await f.advance(16 * minute);
+  await home.visible(true);
+  await home.tell();
+  await f.advance(0);
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, first);
+  await home.authenticate();
+  await f.advance(0);
+  assert.equal(f.requests.length, 2);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+  await f.advance(10 * minute + 250);
+  assert.equal(f.requests.length, 3);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("authorization returning during a pending claim starts a new check without using the obsolete lease", async () => {
+  const f = fixture(), home = f.page(1);
+  await home.authenticate();
+  const hold = f.holdNextClaim();
+  await f.enabled(true);
+  await hold.claimed;
+  assert.equal(f.requests.length, 0);
+  await home.authenticate("replacement");
+  await f.advance(0);
+  assert.equal(f.requests.length, 0);
+  hold.resume();
+  await f.advance(0);
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
 });
