@@ -1554,11 +1554,31 @@
 
   let commissionObservation = {};
   let commissionRefresh = 0;
-  async function refreshCommissionObservation() {
+  let commissionRetryTimer;
+
+  function clearCommissionObservation() {
+    clearTimeout(commissionRetryTimer);
+    commissionRefresh++;
+    commissionObservation = {};
+    renderCommissionExams();
+  }
+
+  async function refreshCommissionObservation(retry = true) {
+    clearTimeout(commissionRetryTimer);
+    if (settings.commissionCheckEnabled !== true) {
+      clearCommissionObservation();
+      return;
+    }
     const refresh = ++commissionRefresh;
-    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" });
+    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" }).catch(() => null);
     if (refresh !== commissionRefresh) return;
-    commissionObservation = settings.commissionCheckEnabled === true && result?.accepted === true ? result : {};
+    if (result?.accepted !== true) {
+      // Tab and document URLs can disagree briefly during SPA navigation.
+      // Keep the accepted in-document view until the background answers.
+      if (retry) commissionRetryTimer = setTimeout(() => refreshCommissionObservation(false), 350);
+      return;
+    }
+    commissionObservation = result.commissionCheckEnabled === false ? {} : result;
     renderCommissionExams();
   }
 
@@ -4499,7 +4519,8 @@
       status.textContent = result?.accepted === true ? t`Dati e cache temporanea degli esami cancellati.`
         : t`Non è stato possibile cancellare i dati. Riprova.`;
       button.disabled = false;
-      refreshCommissionObservation();
+      if (result?.accepted === true) clearCommissionObservation();
+      else refreshCommissionObservation();
     });
     ui.commissionEnabled.addEventListener("change", () => {
       writeSetting("commissionCheckEnabled", ui.commissionEnabled.checked);
@@ -4853,17 +4874,16 @@
       courseProgressStatus = null;
       renderLastNotification();
       renderCourseProgress();
+      refreshCommissionObservation();
       return;
     }
     if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") {
       lastNotification = null;
       observedThresholds.clear();
       silentlyAcknowledgedThresholds.clear();
-      commissionObservation = {};
-      commissionRefresh++;
+      clearCommissionObservation();
       courseProgressStatus = null;
       renderLastNotification();
-      renderCommissionExams();
       renderCourseProgress();
       return;
     }
@@ -4999,6 +5019,10 @@
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "PEGASO_CLEAR_COMMISSION_MEMORY" && sender.id === chrome.runtime.id && !sender.tab) {
+      clearCommissionObservation();
+      return;
+    }
     if (message?.type === "PEGASO_CONTINUOUS_FULLSCREEN_AVAILABILITY") {
       sendResponse({ available: continuousFullscreenAvailable() });
     }
@@ -5064,4 +5088,8 @@
     scheduleMascotIdle();
   });
   document.addEventListener("visibilitychange", scheduleMascotIdle);
+  window.addEventListener("pagehide", clearCommissionObservation);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) refreshCommissionObservation();
+  });
 })();

@@ -41,7 +41,9 @@
   let bearerToken = null;
   let credentialGeneration = 0;
   let academicCredentialVisit = -1;
-  let commissionAuthorized = false;
+  let commissionCredentialGeneration = -1;
+  let commissionAuthReason = "unobserved";
+  let commissionAuthStatus = null;
   let activeCommissionRequest = null;
   let commissionController = null;
   const turboControllers = new Map();
@@ -58,7 +60,7 @@
 
   function clearAuthorization() {
     credentialGeneration++;
-    commissionAuthorized = false;
+    commissionCredentialGeneration = -1;
     bearerToken = null;
     bearerExpires = 0;
     clearTimeout(bearerTimer);
@@ -66,11 +68,13 @@
     clearAcademicWork();
   }
 
-  function retireAuthentication() {
+  function retireAuthentication(reason = "session-changed", status = null) {
     generation++;
     bearerExpired = false;
     courseOutlines.clear();
     clearAuthorization();
+    commissionAuthReason = reason;
+    commissionAuthStatus = status;
     window.postMessage({ type: AUTH_RETIRED }, window.location.origin || "*");
   }
 
@@ -79,7 +83,7 @@
     if (current !== currentVisit) {
       currentVisit = current;
       if (/(?:^|\/)(?:login|logout|signout)(?:\/|$)/i.test(window.location.pathname)) {
-        retireAuthentication();
+        retireAuthentication("authentication-route");
         return generation;
       }
       generation++;
@@ -93,6 +97,8 @@
       // already finished its authenticated collection.
       bearerExpired = true;
       clearAuthorization();
+      commissionAuthReason = "idle-expired";
+      commissionAuthStatus = null;
       window.postMessage({ type: AUTH_IDLE }, window.location.origin || "*");
     }
     return generation;
@@ -105,7 +111,7 @@
   }
 
   // Retirement hints can only discard existing data. The provider still owns session validity.
-  window.addEventListener("pagehide", retireAuthentication);
+  window.addEventListener("pagehide", () => retireAuthentication("document-retired"));
   window.addEventListener("popstate", checkVisit);
   window.navigation?.addEventListener("currententrychange", checkVisit);
 
@@ -148,12 +154,28 @@
     }
   }
 
-  function confirmCommissionAuthorization(observedCredential, status) {
-    checkVisit();
-    if (observedCredential !== credentialGeneration || !bearerToken || status < 200 || status >= 300 ||
-        commissionAuthorized) return;
-    commissionAuthorized = true;
+  function commissionCredentialAvailable() {
+    return Boolean(bearerToken) && commissionCredentialGeneration === credentialGeneration &&
+      typeof originalFetch === "function";
+  }
+
+  function rememberCommissionSubmission(observedCredential) {
+    // The commission endpoint validates the existing provider credential. A
+    // different endpoint's 2xx response is not a prerequisite for that check.
+    if (observedCredential !== credentialGeneration || !bearerToken || commissionCredentialAvailable()) return;
+    commissionCredentialGeneration = credentialGeneration;
+    commissionAuthReason = "provider-request-observed";
+    commissionAuthStatus = null;
     window.postMessage({ type: AUTH_AVAILABLE }, window.location.origin || "*");
+  }
+
+  function observeProviderRejection(observedCredential, status, responseUrl) {
+    if (observedCredential !== credentialGeneration || !bearerToken || !isCurrentPlatformApiUrl(responseUrl)) return false;
+    // A headerless request proves nothing about the retained credential. A
+    // 403 on a different resource can be specific to that resource.
+    if (status !== 401 && !(status === 403 && new URL(String(responseUrl), window.location.href).pathname === TARGET_PATH)) return false;
+    retireAuthentication("provider-rejected", status);
+    return true;
   }
 
   function validCourseCode(value) {
@@ -653,7 +675,7 @@
     if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId) ||
         !Number.isFinite(expiresAt) || expiresAt <= Date.now() || expiresAt - Date.now() > 45000 ||
         activeCommissionRequest) return;
-    if (!commissionAuthorized || !bearerToken || typeof originalFetch !== "function") {
+    if (!commissionCredentialAvailable()) {
       window.postMessage({ type: RESPONSE_MESSAGE, payload: {
         platformId: PLATFORM_ID, requestId, error: "AUTH_UNAVAILABLE",
       } }, window.location.origin || "*");
@@ -672,7 +694,9 @@
       signal: controller.signal,
     })
       .then(response => {
-        if (request === activeCommissionRequest && [401, 403].includes(response?.status)) retireAuthentication();
+        if (request === activeCommissionRequest && [401, 403].includes(response?.status)) {
+          retireAuthentication("commission-rejected", response.status);
+        }
         return parseApiResponse(response);
       })
       .then(body => { if (!controller.signal.aborted) publishBody(body, request); })
@@ -723,19 +747,18 @@
     window.fetch = function studyWingFetch(input, init) {
       const requestUrl = typeof input === "string" || input instanceof URL ? input : input?.url;
       const logout = observesLogout(requestUrl);
-      if (logout) retireAuthentication();
+      if (logout) retireAuthentication("logout");
       const observedCredential = logout ? undefined : rememberAuthorization(init?.headers || input?.headers, requestUrl);
-      const capturedCredential = credentialGeneration;
       const capturedGeneration = checkVisit();
+      const capturedCredential = credentialGeneration;
       const route = observationRoute(requestUrl);
       const promise = originalFetch.call(this, input, init);
+      rememberCommissionSubmission(observedCredential);
       if (isCurrentPlatformApiUrl(requestUrl)) {
         promise.then(async response => {
           const currentVisit = checkVisit();
           if (capturedCredential !== credentialGeneration) return;
-          if ([401, 403].includes(response?.status)) { retireAuthentication(); return; }
-          if (response?.ok && isCurrentPlatformApiUrl(response.url || requestUrl))
-            confirmCommissionAuthorization(observedCredential, response.status);
+          if (observeProviderRejection(observedCredential, response?.status, response?.url || requestUrl)) return;
           if (capturedGeneration !== currentVisit) return;
           const effectiveRoute = route && response?.ok ? observationRoute(response.url || requestUrl) : null;
           if (effectiveRoute) acceptObservation(await response.clone().json(), effectiveRoute, capturedGeneration);
@@ -762,7 +785,7 @@
   };
   XMLHttpRequest.prototype.send = function studyWingSend(...args) {
     const url = requestUrls.get(this);
-    if (observesLogout(url)) retireAuthentication();
+    if (observesLogout(url)) retireAuthentication("logout");
     const capturedGeneration = checkVisit();
     const capturedCredential = credentialGeneration;
     const observedCredential = requestCredentials.get(this);
@@ -771,9 +794,7 @@
       this.addEventListener("loadend", () => {
         const currentVisit = checkVisit();
         if (capturedCredential !== credentialGeneration) return;
-        if ([401, 403].includes(this.status)) { retireAuthentication(); return; }
-        if (isCurrentPlatformApiUrl(this.responseURL || url))
-          confirmCommissionAuthorization(observedCredential, this.status);
+        if (observeProviderRejection(observedCredential, this.status, this.responseURL || url)) return;
         if (capturedGeneration !== currentVisit) return;
         if (!route || this.status < 200 || this.status >= 300) return;
         const effectiveRoute = observationRoute(this.responseURL || url);
@@ -784,7 +805,9 @@
         } catch { /* A malformed response is unavailable for presentation. */ }
       }, { once: true });
     }
-    return originalSend.apply(this, args);
+    const result = originalSend.apply(this, args);
+    rememberCommissionSubmission(observedCredential);
+    return result;
   };
 
   function safeFailure(error) {
@@ -806,7 +829,8 @@
       // existing commission lease still govern the real request.
       window.postMessage({
         type: COMMISSION_AUTH_STATUS, probe: event.data.probe,
-        available: commissionAuthorized && Boolean(bearerToken) && typeof originalFetch === "function",
+        available: commissionCredentialAvailable(),
+        reason: commissionAuthReason, status: commissionAuthStatus,
       }, window.location.origin || "*");
       return;
     }

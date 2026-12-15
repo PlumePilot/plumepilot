@@ -130,7 +130,8 @@ function fixture({ firefox = false } = {}) {
       async fetch(url, options) {
         if (url !== target) {
           assert.ok(url.startsWith(api + "/"));
-          return { ok: options?.status !== 401, status: options?.status ?? 200, url };
+          const status = options?.deferredStatus ? await options.deferredStatus : options?.status ?? 200;
+          return { ok: status >= 200 && status < 300, status, url };
         }
         assert.equal(options?.method, "GET");
         requests.push({ time: now, id, signal: options.signal });
@@ -164,7 +165,7 @@ function fixture({ firefox = false } = {}) {
     class XMLHttpRequest extends EventTarget {
       open(_method, url) { this.responseURL = url; }
       setRequestHeader() {}
-      send() { this.status = 200; this.dispatchEvent(new Event("loadend")); }
+      send() { this.status ??= 200; this.dispatchEvent(new Event("loadend")); }
     }
     const context = { window, document, location, chrome: { ...chrome, runtime }, crypto, URL, Headers,
       AbortController, XMLHttpRequest, console, ...clock };
@@ -174,14 +175,20 @@ function fixture({ firefox = false } = {}) {
         await window.fetch(api + "/student/profile", { headers: { authorization: "Bearer " + value }, status });
         await drain();
       },
-      async authenticateXhr() {
+      async authenticateXhr(status = 200, bearer = "synthetic-session", path = "/student/profile") {
         const xhr = new XMLHttpRequest();
-        xhr.open("GET", api + "/student/profile");
-        xhr.setRequestHeader("Authorization", "Bearer synthetic-session");
+        xhr.open("GET", api + path);
+        if (bearer) xhr.setRequestHeader("Authorization", "Bearer " + bearer);
+        xhr.status = status;
         xhr.send();
         await drain();
       },
-      async tell() { await window.fetch(api + "/tell"); await drain(); },
+      async tell(status = 200) { await window.fetch(api + "/tell", { status }); await drain(); },
+      pendingAuthentication(deferredStatus) {
+        return window.fetch(api + "/student/profile", {
+          headers: { authorization: "Bearer synthetic-session" }, deferredStatus,
+        });
+      },
       async navigate(path) {
         location.pathname = path;
         metadata.url = location.href;
@@ -418,6 +425,75 @@ test("authorization returning during a pending claim starts a new check without 
   assert.equal(f.requests.length, 0);
   hold.resume();
   await f.advance(0);
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+
+for (const firefox of [false, true]) {
+  const format = firefox ? "XHR" : "Fetch";
+  test(`fresh Home can use observed authorization when another resource answers 403 (${format})`, async () => {
+    const f = fixture({ firefox }), home = f.page(1);
+    await f.enabled(true);
+    if (firefox) await home.authenticateXhr(403);
+    else await home.authenticate("synthetic-session", 403);
+    await f.advance(0);
+    assert.deepEqual(f.requests.map(({ time }) => time), [f.now()]);
+    assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+  });
+
+  test(`headerless Home failures must not erase the session observed on a course (${format})`, async () => {
+    const f = fixture({ firefox }), source = f.page(1, "/videolezioni/course-one");
+    if (firefox) await source.authenticateXhr();
+    else await source.authenticate();
+    await source.navigate("/home");
+    if (firefox) {
+      await source.authenticateXhr(401, null, "/tell");
+      await source.authenticateXhr(403, null, "/tell");
+    } else {
+      await source.tell(401);
+      await source.tell(403);
+    }
+    await f.enabled(true);
+    assert.equal(f.requests.length, 1);
+    assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+    await f.enabled(false);
+    await f.advance(2 * minute);
+    await f.enabled(true);
+    assert.equal(f.requests.length, 2);
+    assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+    await f.advance(10 * minute + 250);
+    await f.advance(10 * minute + 250);
+    assert.equal(f.requests.length, 4);
+    assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+  });
+}
+
+test("a late current-session 401 aborts the commission request and fences its result", async () => {
+  const f = fixture(), home = f.page(1);
+  const provider = Promise.withResolvers(), exam = Promise.withResolvers();
+  const authenticated = home.pendingAuthentication(provider.promise);
+  f.setResponse(() => exam.promise);
+  await f.enabled(true);
+  assert.equal(f.requests.length, 1);
+  provider.resolve(401);
+  await authenticated;
+  await f.advance(0);
+  assert.equal(f.requests[0].signal.aborted, true);
+  exam.resolve({ status: 200, commission: "accettato" });
+  await f.advance(12 * minute);
+  assert.equal(f.requests.length, 1);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, null);
+});
+
+test("a late 401 from an earlier credential cannot revoke the replacement", async () => {
+  const f = fixture(), home = f.page(1);
+  const provider = Promise.withResolvers();
+  const previous = home.pendingAuthentication(provider.promise);
+  await home.authenticate("replacement");
+  provider.resolve(401);
+  await previous;
+  await f.enabled(true);
   assert.equal(f.requests.length, 1);
   assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
 });

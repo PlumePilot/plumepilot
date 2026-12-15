@@ -60,8 +60,9 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     window.__commands=[];
     let nextOperationId = 0;
     const changeListeners=[],messageListeners=[];
-    window.__swReceive = message => new Promise(resolve => {
-      if (!messageListeners.some(listener => listener(message, {}, resolve) === true)) resolve(null);
+    window.__swReceive = (message, sender = {}) => new Promise(resolve => {
+      const handled = messageListeners.map(listener => listener(message, sender, resolve));
+      if (!handled.includes(true)) resolve(null);
     });
     const status=()=>window.__swStore.autoplayChapterLimitStatuses?.[courseKey];
     const progress=()=>({courseCode:'COURSE',platformId:platform,available:true,percent:43});
@@ -96,18 +97,25 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       if(message.type==='PEGASO_GET_OPERATION')return {accepted:true,operation:window.__swStore.pegasoActiveOperation||null};
       if(message.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')return {accepted:true,status:status()};
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
-      if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') return {
-        accepted: true, commissionUnseenExamIds: window.__swStore.commissionUnseenExamIds ?? [],
-        commissionExamsCapturedAt: window.__swStore.commissionExamsCapturedAt,
-        commissionExams: window.__swStore.commissionExams ?? [{ exam_id: 1, title_exam: 'Fixture exam',
-          result: 'caricato-promosso', date_exam: '2026-03-04' }],
-      };
+      if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') {
+        if (window.__rejectNextObservation) {
+          window.__rejectNextObservation = false;
+          window.__observationRejected = true;
+          return { accepted: false };
+        }
+        return {
+          accepted: true, commissionUnseenExamIds: window.__swStore.commissionUnseenExamIds ?? [],
+          commissionExamsCapturedAt: window.__swStore.commissionExamsCapturedAt,
+          commissionExams: window.__swStore.commissionExams ?? [{ exam_id: 1, title_exam: 'Fixture exam',
+            result: 'caricato-promosso', date_exam: '2026-03-04' }],
+        };
+      }
       if(message.type==='STUDYWING_SOUND_PREVIEW') return {accepted:true,played:true};
       if(message.type==='STUDYWING_ACHIEVEMENT_CLAIM')return {accepted:false,reason:'fixture'};
       return {accepted:true};
     };
     window.chrome={storage:{local,onChanged:{addListener:fn=>changeListeners.push(fn)}},runtime:{
-      getURL:pathname=>base+pathname,getManifest:()=>manifest,
+      id: 'fixture', getURL:pathname=>base+pathname,getManifest:()=>manifest,
       onMessage:{addListener:fn=>messageListeners.push(fn)},
       sendMessage(message,cb){const value=response(message);if(cb)queueMicrotask(()=>cb(value));else return Promise.resolve(value);},
     },tabs:{query(_options,cb){
@@ -975,8 +983,31 @@ async function checkCommissionObservation() {
       await page.locator(list).getByText('Synthetic observation').waitFor();
     }
     assert.match(await popup.locator('#commissionLastCheck').textContent(), /04\/03/);
+
+    await floating.evaluate(() => {
+      history.pushState({}, '', '/home');
+      window.__rejectNextObservation = true;
+    });
+    await set({
+      commissionObservationChanged: 'return-home',
+      commissionExamsCapturedAt: Date.UTC(2026, 2, 5, 12),
+      commissionExams: [{ exam_id: 101, platformId: 'pegaso', title_exam: 'Updated synthetic observation',
+        commission: 'in attesa', date_exam: '2026-03-04' }],
+    });
+    await floating.waitForFunction(() => window.__observationRejected);
+    const floatingList = floating.locator('[data-role="commission-list"]');
+    assert.equal(await floatingList.getByText('Synthetic observation', { exact: true }).isVisible(), true);
+    for (const [page, , , , list] of menus) {
+      await page.locator(list).getByText('Updated synthetic observation').waitFor();
+    }
+    assert.match(await popup.locator('#commissionLastCheck').textContent(), /05\/03/);
+
+    await floating.evaluate(() => window.__swReceive({ type: 'PEGASO_CLEAR_COMMISSION_MEMORY' }, { id: 'fixture' }));
+    await floatingList.getByText('Updated synthetic observation').waitFor({ state: 'detached' });
+    await set({ commissionObservationChanged: 'cleared', commissionExams: [], commissionExamsCapturedAt: null });
+    await popup.locator('#commissionExamList').getByText('Updated synthetic observation').waitFor({ state: 'detached' });
     assert.deepEqual(errors, [], 'no runtime exceptions');
-    console.log('PASS: observation refresh, unread badge and retained exam data in both menus');
+    console.log('PASS: both menus retain observations through navigation, recover a rejected read, and clear deleted history');
   } finally { await context.close(); }
 }
 
