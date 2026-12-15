@@ -14,6 +14,8 @@
   const TURBO_API_CANCEL = "STUDYWING_TURBO_API_CANCEL";
   const PAGE_LESSON_SNAPSHOT = "STUDYWING_PAGE_LESSON_SNAPSHOT";
   const AUTH_RETIRED = "STUDYWING_AUTH_CONTEXT_RETIRED";
+  const VISIT_CHANGED = "STUDYWING_ACADEMIC_VISIT_CHANGED";
+  const AUTH_AVAILABLE = "STUDYWING_COMMISSION_AUTH_AVAILABLE";
   const AUTH_IDLE = "STUDYWING_AUTH_CREDENTIAL_IDLE";
   const PLATFORM_API_ORIGINS = Object.freeze([
     ["pegaso", "pegaso.multiversity.click", "https://lms-api.prod.pegaso.multiversity.click"],
@@ -35,7 +37,9 @@
   let currentVisit = visit();
   let observeProgress = false;
   let bearerToken = null;
-  let pendingCommissionRequest = null;
+  let credentialGeneration = 0;
+  let academicCredentialVisit = -1;
+  let commissionAuthorized = false;
   let activeCommissionRequest = null;
   let commissionController = null;
   const turboControllers = new Map();
@@ -45,13 +49,19 @@
     return path.match(/\/videolezioni\/([A-Za-z0-9_-]{3,80})(?:\/|$)/i)?.[1] ?? path;
   }
 
+  function clearAcademicWork() {
+    for (const controller of turboControllers.values()) controller.abort();
+    turboControllers.clear();
+  }
+
   function clearAuthorization() {
+    credentialGeneration++;
+    commissionAuthorized = false;
     bearerToken = null;
     bearerExpires = 0;
     clearTimeout(bearerTimer);
     cancelCommissionRequest();
-    for (const controller of turboControllers.values()) controller.abort();
-    turboControllers.clear();
+    clearAcademicWork();
   }
 
   function retireAuthentication() {
@@ -66,8 +76,17 @@
     const current = visit();
     if (current !== currentVisit) {
       currentVisit = current;
-      retireAuthentication();
-    } else if (bearerExpires && Date.now() >= bearerExpires) {
+      if (/(?:^|\/)(?:login|logout|signout)(?:\/|$)/i.test(window.location.pathname)) {
+        retireAuthentication();
+        return generation;
+      }
+      generation++;
+      courseOutlines.clear();
+      clearAcademicWork();
+      cancelCommissionRequest();
+      window.postMessage({ type: VISIT_CHANGED }, window.location.origin || "*");
+    }
+    if (bearerExpires && Date.now() >= bearerExpires) {
       // An idle bearer is discarded without invalidating local work that
       // already finished its authenticated collection.
       bearerExpired = true;
@@ -118,12 +137,21 @@
         // After idle cleanup there is no previous bearer left to compare.
         if (bearerExpired || (bearerToken && bearerToken !== authorization)) retireAuthentication();
         bearerToken = authorization;
+        academicCredentialVisit = generation;
         renewAuthorization();
-        flushPendingCommissionRequest();
+        return credentialGeneration;
       }
     } catch {
       // Ignore header shapes that the browser cannot normalize.
     }
+  }
+
+  function confirmCommissionAuthorization(observedCredential, status) {
+    checkVisit();
+    if (observedCredential !== credentialGeneration || !bearerToken || status < 200 || status >= 300 ||
+        commissionAuthorized) return;
+    commissionAuthorized = true;
+    window.postMessage({ type: AUTH_AVAILABLE }, window.location.origin || "*");
   }
 
   function validCourseCode(value) {
@@ -477,7 +505,7 @@
       return { invalidated: true };
     }
 
-    if (!bearerToken) throw new Error("AUTH_UNAVAILABLE");
+    if (!bearerToken || academicCredentialVisit !== requestGeneration) throw new Error("AUTH_UNAVAILABLE");
 
     let url;
     let options;
@@ -620,25 +648,17 @@
 
   function requestCommissionExams(requestId, expiresAt) {
     checkVisit();
-    if (pendingCommissionRequest?.expiresAt <= Date.now()) pendingCommissionRequest = null;
     if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId) ||
         !Number.isFinite(expiresAt) || expiresAt <= Date.now() || expiresAt - Date.now() > 45000 ||
-        activeCommissionRequest || pendingCommissionRequest) return;
-    pendingCommissionRequest = { id: requestId, expiresAt, generation: checkVisit() };
-    flushPendingCommissionRequest();
-  }
-
-  function flushPendingCommissionRequest() {
-    checkVisit();
-    const request = pendingCommissionRequest;
-    if (!request || activeCommissionRequest) return;
-    if (request.expiresAt <= Date.now()) {
-      pendingCommissionRequest = null;
+        activeCommissionRequest) return;
+    if (!commissionAuthorized || !bearerToken || typeof originalFetch !== "function") {
+      window.postMessage({ type: RESPONSE_MESSAGE, payload: {
+        platformId: PLATFORM_ID, requestId, error: "AUTH_UNAVAILABLE",
+      } }, window.location.origin || "*");
       return;
     }
-    if (!bearerToken || typeof originalFetch !== "function") return;
+    const request = { id: requestId, expiresAt, generation };
     activeCommissionRequest = request;
-    pendingCommissionRequest = null;
     const controller = new AbortController();
     commissionController = controller;
     const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
@@ -665,12 +685,10 @@
         if (activeCommissionRequest !== request) return;
         activeCommissionRequest = null;
         commissionController = null;
-        flushPendingCommissionRequest();
       });
   }
 
   function cancelCommissionRequest() {
-    pendingCommissionRequest = null;
     activeCommissionRequest = null;
     commissionController?.abort();
     commissionController = null;
@@ -702,15 +720,21 @@
   if (typeof originalFetch === "function") {
     window.fetch = function studyWingFetch(input, init) {
       const requestUrl = typeof input === "string" || input instanceof URL ? input : input?.url;
-      if (observesLogout(requestUrl)) retireAuthentication();
-      else rememberAuthorization(init?.headers || input?.headers, requestUrl);
+      const logout = observesLogout(requestUrl);
+      if (logout) retireAuthentication();
+      const observedCredential = logout ? undefined : rememberAuthorization(init?.headers || input?.headers, requestUrl);
+      const capturedCredential = credentialGeneration;
       const capturedGeneration = checkVisit();
       const route = observationRoute(requestUrl);
       const promise = originalFetch.call(this, input, init);
       if (isCurrentPlatformApiUrl(requestUrl)) {
         promise.then(async response => {
-          if (capturedGeneration !== checkVisit()) return;
+          const currentVisit = checkVisit();
+          if (capturedCredential !== credentialGeneration) return;
           if ([401, 403].includes(response?.status)) { retireAuthentication(); return; }
+          if (response?.ok && isCurrentPlatformApiUrl(response.url || requestUrl))
+            confirmCommissionAuthorization(observedCredential, response.status);
+          if (capturedGeneration !== currentVisit) return;
           const effectiveRoute = route && response?.ok ? observationRoute(response.url || requestUrl) : null;
           if (effectiveRoute) acceptObservation(await response.clone().json(), effectiveRoute, capturedGeneration);
         }).catch(() => {});
@@ -723,24 +747,32 @@
   const originalSend = XMLHttpRequest.prototype.send;
   const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
   const requestUrls = new WeakMap();
+  const requestCredentials = new WeakMap();
   XMLHttpRequest.prototype.open = function studyWingOpen(method, url, ...rest) {
+    requestCredentials.delete(this);
     requestUrls.set(this, url);
     return originalOpen.call(this, method, url, ...rest);
   };
   XMLHttpRequest.prototype.setRequestHeader = function studyWingSetRequestHeader(name, value) {
     if (String(name).toLowerCase() === "authorization" && !observesLogout(requestUrls.get(this)))
-      rememberAuthorization({ authorization: value }, requestUrls.get(this));
+      requestCredentials.set(this, rememberAuthorization({ authorization: value }, requestUrls.get(this)));
     return originalSetRequestHeader.call(this, name, value);
   };
   XMLHttpRequest.prototype.send = function studyWingSend(...args) {
     const url = requestUrls.get(this);
     if (observesLogout(url)) retireAuthentication();
     const capturedGeneration = checkVisit();
+    const capturedCredential = credentialGeneration;
+    const observedCredential = requestCredentials.get(this);
     const route = observationRoute(url);
     if (isCurrentPlatformApiUrl(url)) {
       this.addEventListener("loadend", () => {
-        if (capturedGeneration !== checkVisit()) return;
+        const currentVisit = checkVisit();
+        if (capturedCredential !== credentialGeneration) return;
         if ([401, 403].includes(this.status)) { retireAuthentication(); return; }
+        if (isCurrentPlatformApiUrl(this.responseURL || url))
+          confirmCommissionAuthorization(observedCredential, this.status);
+        if (capturedGeneration !== currentVisit) return;
         if (!route || this.status < 200 || this.status >= 300) return;
         const effectiveRoute = observationRoute(this.responseURL || url);
         if (!effectiveRoute) return;

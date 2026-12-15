@@ -29,6 +29,7 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
   const soundApi = globalThis.PlumePilotSounds;
   const whatsNewApi = globalThis.PlumePilotWhatsNew;
   const COMMISSION_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+  const COMMISSION_REENABLE_MIN_MS = 60 * 1000;
   const COMMISSION_LEASE_MS = 45 * 1000;
   const DOCUMENT_AGE_MS = 3 * 60 * 60 * 1000;
   const CONSTRUCTION_AGE_MS = 30 * 60 * 1000;
@@ -507,11 +508,15 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     }
     if (!enabled) return deniedOperation();
     if (message.type === "PEGASO_COMMISSION_CHECK_CLAIM") {
+      if (message.commissionGeneration !== source.commissionGeneration) return deniedOperation();
       const stored = await historyStorage.read();
       const now = Date.now();
       const capturedAt = stored.commissionExamsCapturedAtByPlatform?.[platformId];
-      if (capturedAt > 0 && capturedAt <= now && now - capturedAt < COMMISSION_CHECK_INTERVAL_MS) {
-        return { accepted: false, nextCheckAt: capturedAt + COMMISSION_CHECK_INTERVAL_MS };
+      const enabledAt = await storageGet("commissionEnabledAt");
+      const reenabled = Number.isSafeInteger(enabledAt) && capturedAt < enabledAt && enabledAt <= now;
+      const interval = reenabled ? COMMISSION_REENABLE_MIN_MS : COMMISSION_CHECK_INTERVAL_MS;
+      if (capturedAt > 0 && capturedAt <= now && now - capturedAt < interval) {
+        return { accepted: false, nextCheckAt: capturedAt + interval };
       }
       for (const [key, entry] of commissionDocuments) {
         if (entry.lease.expiresAt <= now || (key === tabId && !sameCommissionDocument(entry, source))) {
@@ -549,9 +554,11 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     return { accepted: true, capturedAt, soundEventId: notifySound ? "commission:" + record.lease.id : null };
   }
 
-  function retireCommissionTab(tabId, windowClosing = false) {
+  function retireCommissionTab(tabId, windowClosing = false, navigatedTo) {
     return serializedCommission(async () => {
-      commissionDocuments.delete(tabId);
+      if (navigatedTo === undefined || commissionDocuments.get(tabId)?.source.url !== pageUrl(navigatedTo)) {
+        commissionDocuments.delete(tabId);
+      }
       if (!windowClosing || (await queryTabs()).some(tab => tab.incognito)) return;
       const records = await chrome.storage.session.get(null);
       const privateHistoryKeys = Object.keys(records).filter(key => key.startsWith(COMMISSION_HISTORY_PREFIX + "[true,"));
@@ -1091,11 +1098,19 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
     retireCommissionTab(tabId, removal?.isWindowClosing).catch(() => {});
   });
   chrome.tabs.onUpdated?.addListener((tabId, changes) => {
-    if (changes.status === "loading" || changes.url || changes.discarded === true) retireCommissionTab(tabId).catch(() => {});
+    if (changes.status === "loading" || changes.discarded === true) retireCommissionTab(tabId).catch(() => {});
+    else if (changes.url) retireCommissionTab(tabId, false, changes.url).catch(() => {});
   });
   chrome.storage.onChanged?.addListener((changes, area) => {
-    if (area === "local" && changes.commissionCheckEnabled && changes.commissionCheckEnabled.newValue !== true) {
+    if (area !== "local" || !changes.commissionCheckEnabled) return;
+    const { oldValue, newValue } = changes.commissionCheckEnabled;
+    if (newValue !== true) {
       serializedCommission(async () => { commissionDocuments.clear(); await signalCommissionChange(); }).catch(() => {});
+    } else if (oldValue !== true) {
+      const enabledAt = Date.now();
+      serializedCommission(async () => {
+        if (await storageGet("commissionCheckEnabled") === true) await storageSet({ commissionEnabledAt: enabledAt });
+      }).catch(() => {});
     }
   });
 })();

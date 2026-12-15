@@ -449,7 +449,7 @@ test("collection limits reject the whole payload and explain the rejection", asy
 
 const platformId = "pegaso";
 const exam = { exam_id: 1, title_exam: "Synthetic exam", vote: 27, status: 1 };
-const claim = (f, tab = 1) => f.message("COMMISSION_CHECK_CLAIM", { platformId }, tab);
+const claim = (f, tab = 1) => f.message("COMMISSION_CHECK_CLAIM", { platformId, commissionGeneration: f.tabs.get(tab).commissionGeneration }, tab);
 const observe = (f, leaseId, tab = 1, exams = [exam]) =>
   f.message("COMMISSION_PAYLOAD_STORE", { platformId, leaseId, exams }, tab);
 const getObservation = (f, tab = 1) => f.message("COMMISSION_OBSERVATION_GET", {}, tab);
@@ -463,6 +463,7 @@ test("commission history requires opt-in and only the live top-level lease can u
   assert.equal((await getObservation(f, f.popup)).commissionExams[0].title_exam, "Historical record");
   assert.equal((await f.message("COMMISSION_CHECK_CLAIM", { platformId }, 1, { frameId: 1 })).accepted, false);
   assert.equal((await f.message("COMMISSION_CHECK_CLAIM", { platformId: "utsr" })).accepted, false);
+  assert.equal((await f.message("COMMISSION_CHECK_CLAIM", { platformId, commissionGeneration: crypto.randomUUID() })).accepted, false);
   assert.equal((await observe(f, crypto.randomUUID())).accepted, false);
   const grant = await claim(f);
   assert.equal(grant.accepted, true);
@@ -578,7 +579,7 @@ test("the aggregated history keeps distinct rows for identical exam IDs on diffe
   f.local.commissionCheckEnabled = true;
   f.tab(5, { url: course.replace("pegaso.multiversity.click", "mercatorum.multiversity.click") });
   const a = await claim(f);
-  const b = await f.message("COMMISSION_CHECK_CLAIM", { platformId: "mercatorum" }, 5);
+  const b = await f.message("COMMISSION_CHECK_CLAIM", { platformId: "mercatorum", commissionGeneration: f.tabs.get(5).commissionGeneration }, 5);
   assert.ok(a.accepted && b.accepted);
   assert.equal((await observe(f, a.leaseId)).accepted, true);
   assert.equal((await f.message("COMMISSION_PAYLOAD_STORE", {

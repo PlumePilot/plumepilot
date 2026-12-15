@@ -117,3 +117,11 @@ Il builder produce Chrome, Edge, Firefox e i sorgenti per AMO. Il primo gruppo c
 5. Apri una PR verso la base concordata, incluso il branch di integrazione specificato dal maintainer. Integra i task dopo validazione e approvazione del maintainer. Il merge dell’integrazione in `main` richiede collaudo completo della release e autorizzazione esplicita. Riporta commit, controlli superati o bloccati, browser effettivamente provati, impatto sui dati locali e verifiche ancora a carico del maintainer. Per un collaudo di release usa anche il [verbale di smoke test](store/SMOKE_TEST_REPORT.md).
 
 Per le modifiche a temi, ricompense e Pausa?, consulta la [guida ai temi](features/theme-system.md).
+
+### Collaudo del monitoraggio commissione
+
+`node --test tests/commission-monitor-continuity.mjs tests/runtime-dispatcher.mjs` usa tempo virtuale, traffico sintetico e il bridge e il dispatcher effettivi. Verifica le richieste, le scritture dello storico, i timestamp, l’isolamento e lo scarto delle risposte tardive. La fixture Chromium `scripts/check-menu-ux-browser.mjs --commission-observation-only`, con gli argomenti Playwright indicati sopra, verifica badge e aggiornamento di entrambi i menu su dati sintetici.
+
+Per il collaudo installato, aprire una pagina supportata diversa da Esami e attivare il monitoraggio con la scheda visibile. Quando la pagina completa una richiesta autenticata all’API della piattaforma, verificare una richiesta commissione riuscita e il nuovo timestamp nel menu principale. Verificare che il menu fluttuante mostri lo stesso stato e che il badge rifletta eventuali aggiornamenti. Ripetere passando a un altro corso e attendere due controlli, circa 10 minuti l’uno dall’altro. Verificare la ripresa al ritorno su una scheda visibile e dopo una nuova autenticazione, e la cessazione delle richieste su disattivazione o logout.
+
+Il controllo attende traffico autenticato osservabile, resta sospeso in schede nascoste e usa un solo lease per piattaforma e partizione. Una riattivazione esplicita ammette un controllo prima dei 10 minuti, con un intervallo minimo di 60 secondi dall’ultimo risultato. Restano applicati il lease di 45 secondi e il limite di inattività della credenziale di 15 minuti. Una richiesta della pagina senza autenticazione, o la sola presenza di un timer, non dimostra l’esecuzione di un controllo.

@@ -15,6 +15,7 @@ const manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8')
 const base="https://plumepilot-fixture.test/";
 const exportProgressOnly = process.argv.includes('--export-progress-only');
 const commissionYearOnly = process.argv.includes('--commission-year-only');
+const commissionObservationOnly = process.argv.includes('--commission-observation-only');
 const useFirefox = (exportProgressOnly || commissionYearOnly) && process.argv.includes('--firefox');
 const browser=await (useFirefox ? firefox : chromium).launch({executablePath:browserPath,headless:true,
   ...(useFirefox ? { channel: 'moz-firefox' }
@@ -30,7 +31,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false, ...initialPreferences};
   const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
-  if (exportProgressOnly || commissionYearOnly) {
+  if (exportProgressOnly || commissionYearOnly || commissionObservationOnly) {
     context.setDefaultTimeout(10000);
     await context.route(/^https?:\/\//, route => route.abort());
   }
@@ -97,7 +98,8 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
       if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') return {
         accepted: true, commissionUnseenExamIds: window.__swStore.commissionUnseenExamIds ?? [],
-        commissionExams: [{ exam_id: 1, title_exam: 'Fixture exam',
+        commissionExamsCapturedAt: window.__swStore.commissionExamsCapturedAt,
+        commissionExams: window.__swStore.commissionExams ?? [{ exam_id: 1, title_exam: 'Fixture exam',
           result: 'caricato-promosso', date_exam: '2026-03-04' }],
       };
       if(message.type==='STUDYWING_SOUND_PREVIEW') return {accepted:true,played:true};
@@ -945,8 +947,42 @@ async function checkCommissionYear() {
   console.log(`PASS: ${count} Year/Sound style and focus spacing combinations in both menus`);
 }
 
+async function checkCommissionObservation() {
+  const { popup, floating, context, set } = await pair('standard', 'medium', 'light', 'pegaso', 'reduce', {
+    commissionCheckEnabled: true, commissionExams: [],
+  });
+  const menus = [[popup, '#courseTab', '#examsTab', '#commissionTabBadge', '#commissionExamList'],
+    [floating, '[data-tab="course"]', '[data-tab="exams"]', '[data-role="exams-tab-badge"]', '[data-role="commission-list"]']];
+  try {
+    await set({
+      commissionObservationChanged: 'first-capture',
+      commissionExamsCapturedAt: Date.UTC(2026, 2, 4, 12),
+      commissionUnseenExamIds: ['pegaso:101'],
+      commissionExams: [{ exam_id: 101, platformId: 'pegaso', title_exam: 'Synthetic observation',
+        commission: 'in attesa', date_exam: '2026-03-04' }],
+    });
+    for (const [page, course, , badge] of menus) {
+      assert.equal(await page.locator(course).getAttribute('aria-selected'), 'true');
+      await page.locator(badge).filter({ hasText: /^1$/ }).waitFor();
+    }
+    for (const [page, , exams, , list] of menus) {
+      await page.locator(exams).click();
+      await page.locator(list).getByText('Synthetic observation').waitFor();
+    }
+    await set({ commissionObservationChanged: 'seen', commissionUnseenExamIds: [] });
+    for (const [page, , , badge, list] of menus) {
+      await page.locator(badge).waitFor({ state: 'hidden' });
+      await page.locator(list).getByText('Synthetic observation').waitFor();
+    }
+    assert.match(await popup.locator('#commissionLastCheck').textContent(), /04\/03/);
+    assert.deepEqual(errors, [], 'no runtime exceptions');
+    console.log('PASS: observation refresh, unread badge and retained exam data in both menus');
+  } finally { await context.close(); }
+}
+
 try {
-  if (commissionYearOnly) await checkCommissionYear();
+  if (commissionObservationOnly) await checkCommissionObservation();
+  else if (commissionYearOnly) await checkCommissionYear();
   else if (exportProgressOnly) await checkExportProgress();
   else if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();
   else if (process.argv.includes('--christmas-polish-only')) await checkChristmasPolish();

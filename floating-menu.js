@@ -4846,6 +4846,15 @@
       if (result?.accepted === true) queueProgressOverlayExp(result.awardedExp);
       return;
     }
+    if (event.data.type === "STUDYWING_ACADEMIC_VISIT_CHANGED") {
+      lastNotification = null;
+      observedThresholds.clear();
+      silentlyAcknowledgedThresholds.clear();
+      courseProgressStatus = null;
+      renderLastNotification();
+      renderCourseProgress();
+      return;
+    }
     if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") {
       lastNotification = null;
       observedThresholds.clear();
