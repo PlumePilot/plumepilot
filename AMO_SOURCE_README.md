@@ -1,4 +1,4 @@
-# PlumePilot 2.37.0 — AMO source submission
+# PlumePilot 2.37.1 — AMO source submission
 
 This archive is provided privately to Mozilla Add-ons reviewers. PlumePilot ships readable first-party JavaScript. The release build selects runtime files, creates the browser-specific manifest, configures the Firefox audio fallback described below, and writes deterministic ZIP archives.
 
@@ -23,7 +23,7 @@ node scripts/build-release.mjs
 The Firefox package is generated at:
 
 ```text
-release/plumepilot-v2.37.0-firefox.zip
+release/plumepilot-v2.37.1-firefox.zip
 ```
 
 The output directory must not already contain ZIP files or `SHA256SUMS.txt`. To use another empty directory:
@@ -52,7 +52,7 @@ The ZIP writer uses a fixed timestamp, stable file ordering, DEFLATE level 9, an
 
 ## Novità
 
-Chrome, Edge, and Firefox package the same `whats-new.js` definition. The update banner and the Preferences dialog read its version and summary. The Italian and English text describes the Christmas theme and tab ornaments, winter scenery and decorative effects in Pausa?, the Sleigh bells notification sound, smoother Gaming animations, reorganized exam results with a year filter, export improvements and strengthened extension security. The floating menu also reads the shared release definition.
+Chrome, Edge, and Firefox package the same `whats-new.js` definition. The update banner and the Preferences dialog read its version and summary. The Italian and English text describes the Christmas theme and tab ornaments, winter scenery and decorative effects in Pausa?, the Sleigh bells notification sound, smoother Gaming animations, reorganized exam results with a year filter, export improvements, strengthened extension security, and improved exam board monitoring with a configurable 5- or 10-minute interval. The floating menu also reads the shared release definition.
 
 ## Firefox audio compatibility
 
@@ -78,7 +78,7 @@ The Firefox validator scans both modules. It recognizes the two audited dynamic-
 
 Verify the official artifacts and corresponding readable source references in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#pdfjs-65438). The official release ZIP and npm tarball have pinned hashes. The npm provenance check verifies the distribution against the Mozilla release commit. The referenced decoder build recipes identify readable component sources and patches. The exact upstream toolchain revisions used for those released decoder bytes have not been independently established. The offline archive build copies the original files and reproduces the extension packages byte for byte. It does not rebuild the upstream decoders. Store acceptance is subject to reviewer verification.
 
-Before submission, run `web-ext lint` on the generated Firefox 2.37.0 package and review its actual errors and warnings. Document any warnings for reviewers when relevant; a zero-warning result is not required for AMO approval. Local lint is separate from AMO's own automated and manual review.
+Before submission, run `web-ext lint` on the generated Firefox 2.37.1 package and review its actual errors and warnings. Document any warnings for reviewers when relevant; a zero-warning result is not required for AMO approval. Local lint is separate from AMO's own automated and manual review.
 
 ## EPUB math font
 
