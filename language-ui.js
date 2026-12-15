@@ -1,4 +1,7 @@
 globalThis.PlumePilotLanguage.addMessages({
+  "PlumePilot 2.37.1 — Christmas Edition": "PlumePilot 2.37.1 — Christmas Edition",
+  "Controllo commissione migliorato": "Improved exam board monitoring",
+  "Migliorata l'affidabilità del monitoraggio durante la navigazione. Ora puoi scegliere un intervallo di controllo di 5 o 10 minuti.": "Improved monitoring reliability while navigating the platform. You can now choose a check interval of 5 or 10 minutes.",
   "PlumePilot 2.37.0 — Christmas Edition": "PlumePilot 2.37.0 — Christmas Edition",
   "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.": "Christmas is here! Discover the new theme, a winter edition of Pausa?, and the Sleigh bells sound.",
   "Un nuovo tema natalizio": "A new Christmas theme",

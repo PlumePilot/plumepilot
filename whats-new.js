@@ -2,8 +2,8 @@
   "use strict";
 
   const definition = {
-    "version": "2.37.0",
-    "title": "PlumePilot 2.37.0 — Christmas Edition",
+    "version": "2.37.1",
+    "title": "PlumePilot 2.37.1 — Christmas Edition",
     "summary": "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.",
     "items": [
       {
@@ -33,6 +33,10 @@
       {
         "title": "Esportazioni migliorate",
         "text": "Migliorate l'affidabilità delle esportazioni e la gestione delle operazioni in corso. Un messaggio informativo spiega perché un'azione è temporaneamente non disponibile."
+      },
+      {
+        "title": "Controllo commissione migliorato",
+        "text": "Migliorata l'affidabilità del monitoraggio durante la navigazione. Ora puoi scegliere un intervallo di controllo di 5 o 10 minuti."
       },
       {
         "title": "Sicurezza rafforzata",

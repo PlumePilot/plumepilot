@@ -40,10 +40,10 @@ for (const { title, text } of release.items) {
   assert.ok(typeof text === "string" && text.trim());
 }
 assert.equal(new Set(release.items.map(({ title }) => title)).size, release.items.length);
-if (manifest.version === "2.37.0") {
+if (manifest.version === "2.37.0" || manifest.version === "2.37.1") {
   assert.match(release.title, /Christmas Edition/);
   assert.equal(release.summary, "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.");
-  assert.equal(release.items.length, 8);
+  assert.equal(release.items.length, manifest.version === "2.37.1" ? 9 : 8);
   for (const title of [
     "Un nuovo tema natalizio",
     "Plume in veste natalizia",
@@ -56,6 +56,16 @@ if (manifest.version === "2.37.0") {
   ]) {
     assert.ok(release.items.some(item => item.title === title), `Missing release card: ${title}`);
   }
+}
+
+if (manifest.version === "2.37.1") {
+  const card = release.items.find(item => item.title === "Controllo commissione migliorato");
+  assert.ok(card, "Missing commission monitoring release card");
+  assert.equal(card.text, "Migliorata l'affidabilità del monitoraggio durante la navigazione. Ora puoi scegliere un intervallo di controllo di 5 o 10 minuti.");
+  language.set("en");
+  assert.equal(language.text(card.title), "Improved exam board monitoring");
+  assert.equal(language.text(card.text), "Improved monitoring reliability while navigating the platform. You can now choose a check interval of 5 or 10 minutes.");
+  language.set("it");
 }
 
 const popup = read("popup.js");
@@ -119,8 +129,11 @@ for (const { title, text } of release.items) {
 
 onInstalled({ reason: "install" });
 assert.deepEqual(writes, []);
-onInstalled({ reason: "update", previousVersion: "2.36.0" });
-assert.deepEqual(writes, [{ [api.PENDING_KEY]: release.version }]);
+for (const previousVersion of ["2.36.0", ...(release.version === "2.37.1" ? ["2.37.0"] : [])]) {
+  writes.length = 0;
+  onInstalled({ reason: "update", previousVersion });
+  assert.deepEqual(writes, [{ [api.PENDING_KEY]: release.version }]);
+}
 
 const html = read("popup.html");
 assert.match(html, /id="whatsNewBanner"[^>]+hidden/);
