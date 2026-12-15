@@ -79,6 +79,7 @@
     floatingMenuPosition: DEFAULT_POSITION,
     floatingMenuLayout: floatingLayoutApi.DEFAULT_LAYOUT,
     commissionCheckEnabled: false,
+    commissionCheckInterval: commissionStates.DEFAULT_CHECK_INTERVAL,
     studywingAchievements: null,
     gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
   };
@@ -1582,6 +1583,12 @@
     renderCommissionExams();
   }
 
+  function renderCommissionInterval() {
+    if (!ui) return;
+    menuUx.renderCommissionInterval(ui.commissionInterval, ui.commissionIntervalDescription,
+      settings.commissionCheckEnabled === true, settings.commissionCheckInterval);
+  }
+
   function renderCommissionExams() {
     if (!ui) return;
     const commissionOnlyPage = isCommissionOnlyPage();
@@ -1602,6 +1609,7 @@
     ui.courseTools.setAttribute("aria-disabled", String(!courseAvailable));
     ui.commissionSection.hidden = false;
     ui.commissionEnabled.checked = enabled;
+    renderCommissionInterval();
     ui.commissionDisabled.hidden = enabled;
     ui.commissionContent.hidden = !enabled;
     ui.hide.textContent = t`Nascondi il menu dalla pagina`;
@@ -4038,6 +4046,15 @@
           <div id="studywing-exams-panel" class="menu-tab-panel" data-role="exams-panel" role="tabpanel" aria-labelledby="studywing-exams-tab" hidden>
             <section class="commission-section" data-role="commission-section">
               <label class="setting commission-toggle gaming-control-row"><span>Controlla stato commissione</span><span class="gaming-control-sprite commission-control-sprite" data-role="commission-control-sprite" aria-hidden="true"></span><input data-setting="commission-check-enabled" type="checkbox"></label>
+              <div class="commission-interval">
+                <label class="ux-select-row"><span>Intervallo di controllo</span>
+                  <select class="ux-select" data-setting="commission-check-interval" aria-describedby="studywing-commissionIntervalDescription" disabled>
+                    <option value="5">5 minuti</option>
+                    <option value="10" selected>10 minuti</option>
+                  </select>
+                </label>
+                <p class="ux-copy" id="studywing-commissionIntervalDescription"></p>
+              </div>
               <p class="commission-disabled" data-role="commission-disabled">Il controllo automatico della commissione è disattivato.</p>
               <div class="commission-content" data-role="commission-content" hidden>
               <h2 class="commission-heading">Stato della commissione</h2>
@@ -4374,6 +4391,8 @@
       commissionEnabled: shadow.querySelector(
         '[data-setting="commission-check-enabled"]',
       ),
+      commissionInterval: shadow.querySelector('[data-setting="commission-check-interval"]'),
+      commissionIntervalDescription: shadow.querySelector('#studywing-commissionIntervalDescription'),
       commissionDisabled: shadow.querySelector(
         '[data-role="commission-disabled"]',
       ),
@@ -4521,6 +4540,11 @@
       button.disabled = false;
       if (result?.accepted === true) clearCommissionObservation();
       else refreshCommissionObservation();
+    });
+    ui.commissionInterval.addEventListener("change", () => {
+      settings.commissionCheckInterval = commissionStates.normalizeCheckInterval(Number(ui.commissionInterval.value));
+      renderCommissionInterval();
+      writeSetting("commissionCheckInterval", settings.commissionCheckInterval);
     });
     ui.commissionEnabled.addEventListener("change", () => {
       writeSetting("commissionCheckEnabled", ui.commissionEnabled.checked);
@@ -5015,6 +5039,7 @@
       renderCourseProgress();
     }
     if (changes.pegasoOperationChanged) refreshOperation();
+    if (changes.commissionCheckInterval || changes.commissionCheckEnabled) renderCommissionInterval();
     if (changes.commissionCheckEnabled || changes.commissionObservationChanged) refreshCommissionObservation();
   });
 

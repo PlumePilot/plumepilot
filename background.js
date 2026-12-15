@@ -28,7 +28,6 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
   const SOUND_EVENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   const soundApi = globalThis.PlumePilotSounds;
   const whatsNewApi = globalThis.PlumePilotWhatsNew;
-  const COMMISSION_CHECK_INTERVAL_MS = 10 * 60 * 1000;
   const COMMISSION_REENABLE_MIN_MS = 60 * 1000;
   const COMMISSION_LEASE_MS = 45 * 1000;
   const DOCUMENT_AGE_MS = 3 * 60 * 60 * 1000;
@@ -512,9 +511,12 @@ if (!globalThis.PlumePilotWhatsNew && typeof importScripts === "function") impor
       const stored = await historyStorage.read();
       const now = Date.now();
       const capturedAt = stored.commissionExamsCapturedAtByPlatform?.[platformId];
-      const enabledAt = await storageGet("commissionEnabledAt");
+      const { commissionEnabledAt: enabledAt, commissionCheckInterval } = await storageGetMany({
+        commissionEnabledAt: null, commissionCheckInterval: null,
+      });
       const reenabled = Number.isSafeInteger(enabledAt) && capturedAt < enabledAt && enabledAt <= now;
-      const interval = reenabled ? COMMISSION_REENABLE_MIN_MS : COMMISSION_CHECK_INTERVAL_MS;
+      const interval = reenabled ? COMMISSION_REENABLE_MIN_MS :
+        globalThis.StudyWingCommissionState.checkIntervalMs(commissionCheckInterval);
       if (capturedAt > 0 && capturedAt <= now && now - capturedAt < interval) {
         return { accepted: false, nextCheckAt: capturedAt + interval };
       }

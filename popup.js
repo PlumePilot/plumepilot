@@ -149,6 +149,13 @@
   const floatingMenuControlSprite = document.getElementById(
     "floatingMenuControlSprite",
   );
+  const commissionInterval = document.querySelector('[data-setting="commission-check-interval"]');
+  const commissionIntervalDescription = document.getElementById("commissionIntervalDescription");
+
+  function renderCommissionInterval(value = Number(commissionInterval.value)) {
+    menuUx.renderCommissionInterval(commissionInterval, commissionIntervalDescription, commissionCheckEnabledCheckbox.checked, value);
+  }
+
   const commissionControlSprite = document.getElementById(
     "commissionControlSprite",
   );
@@ -1266,6 +1273,7 @@
       floatingMenuEnabled: true,
       floatingMenuLayout: floatingLayoutApi.DEFAULT_LAYOUT,
       commissionCheckEnabled: false,
+      commissionCheckInterval: commissionStates.DEFAULT_CHECK_INTERVAL,
       gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
       ...soundApi.DEFAULTS,
     },
@@ -1296,6 +1304,7 @@
       floatingMenuEnabledCheckbox.checked = result.floatingMenuEnabled;
       renderFloatingMenuLayout(result.floatingMenuLayout);
       commissionCheckEnabledCheckbox.checked = result.commissionCheckEnabled;
+      renderCommissionInterval(result.commissionCheckInterval);
       renderSoundPreferences(result);
       gamingCosmetics = achievements.normalizeCosmetics(
         result.gamingCosmetics,
@@ -1479,6 +1488,9 @@
     if (changes.commissionCheckEnabled)
       commissionCheckEnabledCheckbox.checked =
         changes.commissionCheckEnabled.newValue === true;
+    if (changes.commissionCheckInterval)
+      renderCommissionInterval(commissionStates.normalizeCheckInterval(changes.commissionCheckInterval.newValue));
+    else if (changes.commissionCheckEnabled) renderCommissionInterval();
     if (
       changes.commissionCheckEnabled ||
       changes.commissionObservationChanged
@@ -1703,7 +1715,14 @@
       claimAchievement("open-floating-menu");
   });
 
+  commissionInterval.addEventListener("change", () => {
+    const value = commissionStates.normalizeCheckInterval(Number(commissionInterval.value));
+    renderCommissionInterval(value);
+    chrome.storage.local.set({ commissionCheckInterval: value });
+  });
+
   commissionCheckEnabledCheckbox.addEventListener("change", () => {
+    renderCommissionInterval();
     chrome.storage.local.set({
       commissionCheckEnabled: commissionCheckEnabledCheckbox.checked,
     });

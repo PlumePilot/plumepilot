@@ -16,6 +16,7 @@ const base="https://plumepilot-fixture.test/";
 const exportProgressOnly = process.argv.includes('--export-progress-only');
 const commissionYearOnly = process.argv.includes('--commission-year-only');
 const commissionObservationOnly = process.argv.includes('--commission-observation-only');
+const commissionIntervalOnly = process.argv.includes('--commission-interval-only');
 const useFirefox = (exportProgressOnly || commissionYearOnly) && process.argv.includes('--firefox');
 const browser=await (useFirefox ? firefox : chromium).launch({executablePath:browserPath,headless:true,
   ...(useFirefox ? { channel: 'moz-firefox' }
@@ -31,7 +32,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false, ...initialPreferences};
   const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
-  if (exportProgressOnly || commissionYearOnly || commissionObservationOnly) {
+  if (exportProgressOnly || commissionYearOnly || commissionObservationOnly || commissionIntervalOnly) {
     context.setDefaultTimeout(10000);
     await context.route(/^https?:\/\//, route => route.abort());
   }
@@ -1011,8 +1012,63 @@ async function checkCommissionObservation() {
   } finally { await context.close(); }
 }
 
+async function checkCommissionInterval() {
+  const intervalSelector = '[data-setting="commission-check-interval"]';
+  for (const [style, extensionTheme] of [['standard', null], ['gaming', null], ['standard', 'christmas']]) {
+    for (const language of ['it', 'en']) {
+      const { popup, floating, context, set } = await pair(style, 'medium', 'light', 'pegaso', 'reduce', {
+        extensionTheme, plumePilotLanguage: language,
+      });
+      try {
+        await popup.locator('#examsTab').click();
+        await floating.locator('[data-tab="exams"]').click();
+        const menus = [[popup, '#commissionCheckEnabled'], [floating, '[data-setting="commission-check-enabled"]']];
+        const label = language === 'en' ? 'Check interval' : 'Intervallo di controllo';
+        const descriptions = minutes => language === 'en'
+          ? `Checks are performed every ${minutes} minutes when the university page is visible and an authenticated session is available.`
+          : `Il controllo viene effettuato ogni ${minutes} minuti quando la pagina universitaria è visibile e la sessione autenticata è disponibile.`;
+        const select = page => page.getByRole('combobox', { name: label, exact: true });
+        async function expectIntervals(value, disabled) {
+          for (const [page] of menus) {
+            await page.waitForFunction(({ intervalSelector, value, disabled }) => {
+              const root = document.querySelector('#studywing-floating-menu-host')?.shadowRoot ?? document;
+              const field = root.querySelector(intervalSelector);
+              return field?.value === value && field.disabled === disabled;
+            }, { intervalSelector, value: String(value), disabled });
+            const description = await select(page).getAttribute('aria-describedby');
+            assert.equal(await page.locator('#' + description).textContent(), descriptions(value));
+            assert.deepEqual(await select(page).locator('option').allTextContents(),
+              language === 'en' ? ['5 minutes', '10 minutes'] : ['5 minuti', '10 minuti']);
+          }
+        }
+        await expectIntervals(10, true);
+        await popup.locator(menus[0][1]).check();
+        await expectIntervals(10, false);
+        await select(popup).selectOption('5');
+        await expectIntervals(5, false);
+        await select(floating).selectOption('10');
+        await expectIntervals(10, false);
+        await select(floating).selectOption('5');
+        await expectIntervals(5, false);
+        await floating.locator(menus[1][1]).uncheck();
+        await expectIntervals(5, true);
+        await popup.reload();
+        await popup.locator('#examsTab').click();
+        await expectIntervals(5, true);
+        await floating.locator(menus[1][1]).check();
+        await expectIntervals(5, false);
+        await set({ commissionCheckInterval: 8 });
+        await expectIntervals(10, false);
+      } finally { await context.close(); }
+    }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log('PASS: commission interval localization, synchronization and persistence in all three themes');
+}
+
 try {
-  if (commissionObservationOnly) await checkCommissionObservation();
+  if (commissionIntervalOnly) await checkCommissionInterval();
+  else if (commissionObservationOnly) await checkCommissionObservation();
   else if (commissionYearOnly) await checkCommissionYear();
   else if (exportProgressOnly) await checkExportProgress();
   else if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();

@@ -6,7 +6,8 @@ import vm from "node:vm";
 const read = file => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const interceptorSource = read("commission-interceptor.js");
 const bridgeSource = read("bridge.js");
-const backgroundSource = read("commission-state.js") + "\n" + read("background.js");
+const commissionSource = read("commission-state.js");
+const backgroundSource = commissionSource + "\n" + read("background.js");
 const api = "https://lms-api.prod.pegaso.multiversity.click";
 const target = api + "/student/exam-online/exams-list-done";
 const minute = 60_000;
@@ -154,8 +155,7 @@ function fixture({ firefox = false } = {}) {
         if (held) holdClaimReply = undefined;
         void reply(message, sender).then(async response => {
           if (held) {
-            assert.equal(response.accepted, true);
-            held.claimed.resolve();
+            held.claimed.resolve(response);
             await held.resume.promise;
           }
           callback?.(response);
@@ -169,7 +169,7 @@ function fixture({ firefox = false } = {}) {
     }
     const context = { window, document, location, chrome: { ...chrome, runtime }, crypto, URL, Headers,
       AbortController, XMLHttpRequest, console, ...clock };
-    vm.runInNewContext(interceptorSource + "\n" + bridgeSource, context);
+    vm.runInNewContext([commissionSource, interceptorSource, bridgeSource].join("\n"), context);
     return {
       async authenticate(value = "synthetic-session", status = 200) {
         await window.fetch(api + "/student/profile", { headers: { authorization: "Bearer " + value }, status });
@@ -214,6 +214,7 @@ function fixture({ firefox = false } = {}) {
       return { claimed: claimed.promise, resume: resume.resolve };
     },
     async enabled(value) { await chrome.storage.local.set({ commissionCheckEnabled: value }); await advance(0); },
+    async interval(value) { await chrome.storage.local.set({ commissionCheckInterval: value }); await advance(0); },
   };
 }
 
@@ -495,5 +496,142 @@ test("a late 401 from an earlier credential cannot revoke the replacement", asyn
   await previous;
   await f.enabled(true);
   assert.equal(f.requests.length, 1);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+
+test("the shared interval uses a ten-minute default for missing and invalid preferences", async () => {
+  const box = {};
+  vm.runInNewContext(commissionSource, box);
+  const { normalizeCheckInterval, checkIntervalMs } = box.StudyWingCommissionState;
+  assert.equal(checkIntervalMs(5), 300_000);
+  for (const invalid of [undefined, null, "5", NaN, -5, 0, 7, true, {}, 10.5])
+    assert.equal(normalizeCheckInterval(invalid), 10);
+
+  const f = fixture(), source = f.page(1);
+  await f.interval(5);
+  await source.authenticate();
+  await f.enabled(true);
+  await f.advance(4 * minute);
+  await f.interval(7);
+  await f.advance(5 * minute);
+  assert.equal(f.requests.length, 1);
+  await f.advance(minute + 250);
+  assert.deepEqual(f.requests.map(({ time }) => time - 1_000_000), [0, 600250]);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("five-minute preference yields three committed checks and stays saved while disabled", async () => {
+  const f = fixture();
+  await f.interval(5);
+  const source = f.page(1);
+  await source.authenticate();
+  await f.advance(0);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.local.commissionCheckInterval, 5);
+  await f.enabled(true);
+  const first = f.now();
+  await f.advance(5 * minute + 250);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+  await f.advance(5 * minute + 250);
+  assert.deepEqual(f.requests.map(({ time }) => time - first), [0, 300250, 600500]);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+  await f.enabled(false);
+  assert.equal(f.local.commissionCheckInterval, 5);
+});
+
+test("shortening and lengthening the interval recalculate from the last result", async () => {
+  const f = fixture(), source = f.page(1);
+  await source.authenticate();
+  await f.enabled(true);
+  const first = f.now();
+  await f.advance(2 * minute);
+  await f.interval(5);
+  await f.advance(3 * minute + 250);
+  assert.deepEqual(f.requests.map(({ time }) => time - first), [0, 300250]);
+  const second = f.now();
+  await f.advance(4 * minute);
+  await f.interval(10);
+  await f.advance(5 * minute);
+  assert.equal(f.requests.length, 2);
+  await f.advance(minute + 250);
+  assert.equal(f.requests[2].time, second + 600250);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("an overdue shorter interval starts one request across visible tabs", async () => {
+  const f = fixture(), first = f.page(1), other = f.page(2);
+  await first.authenticate();
+  await other.authenticate();
+  await f.enabled(true);
+  await f.advance(6 * minute);
+  const pending = Promise.withResolvers();
+  f.setResponse(() => pending.promise);
+  await f.interval(5);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1].time, f.now());
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.requests[0].time);
+  pending.resolve({ status: 200, commission: "accettato" });
+  await f.advance(0);
+  assert.equal(f.requests.length, 2);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("an interval change leaves an active request running and applies to its next check", async () => {
+  const f = fixture(), source = f.page(1);
+  await source.authenticate();
+  const pending = Promise.withResolvers();
+  f.setResponse(() => pending.promise);
+  await f.enabled(true);
+  assert.equal(f.requests.length, 1);
+  await f.interval(5);
+  assert.equal(f.requests[0].signal.aborted, false);
+  assert.equal(f.requests.length, 1);
+  await f.advance(10_000);
+  pending.resolve({ status: 200, commission: "accettato" });
+  await f.advance(0);
+  const capturedAt = f.now();
+  assert.equal((await f.observe()).commissionExamsCapturedAt, capturedAt);
+  await f.advance(5 * minute + 250);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1].time, capturedAt + 300250);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+test("explicit reactivation respects the one-minute minimum at either interval", async () => {
+  const f = fixture(), source = f.page(1);
+  await source.authenticate();
+  await f.enabled(true);
+  const first = f.now();
+  await f.advance(20_000);
+  await f.enabled(false);
+  await f.interval(5);
+  await f.advance(10_000);
+  assert.equal(f.requests.length, 1);
+  await f.enabled(true);
+  assert.equal(f.requests.length, 1);
+  await f.advance(30_000 + 250);
+  assert.deepEqual(f.requests.map(({ time }) => time - first), [0, 60250]);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
+
+
+test("an interval change ignores a pending throttle response calculated for the old interval", async () => {
+  const f = fixture(), source = f.page(1);
+  await f.interval(5);
+  await source.authenticate();
+  await f.enabled(true);
+  const capturedAt = f.now();
+  await f.advance(2 * minute);
+  const held = f.holdNextClaim();
+  await f.interval(10);
+  const previous = await held.claimed;
+  assert.equal(previous.accepted, false);
+  assert.equal(previous.nextCheckAt, capturedAt + 10 * minute);
+  await f.interval(5);
+  held.resume();
+  await f.advance(3 * minute + 250);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1].time, capturedAt + 300250);
   assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
 });

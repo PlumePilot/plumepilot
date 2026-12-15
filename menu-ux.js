@@ -8,6 +8,13 @@
     return localized(labels[position]);
   }
 
+  function renderCommissionInterval(select, description, enabled, value) {
+    const interval = globalThis.StudyWingCommissionState.normalizeCheckInterval(value);
+    select.value = String(interval);
+    select.disabled = !enabled;
+    description.textContent = t`Il controllo viene effettuato ogni ${interval} minuti quando la pagina universitaria è visibile e la sessione autenticata è disponibile.`;
+  }
+
   function updateExportBlockHint(button, operation) {
     const labels = { tests: "Raccolta dei test", materials: "Raccolta delle dispense",
       pdf: "Preparazione del PDF", epub: "Preparazione dell’EPUB" };
@@ -413,5 +420,5 @@
 
   globalThis.PlumePilotMenuUx = Object.freeze({ autoplayPresentation, courseProgressPositionLabel, bindCourseNavigation,
     bindExpansionScroll, loadSharedStyles, ensureGamingFont, operationProgressText, applyActionLayout, createActionAnimations,
-    bindLayoutEditor, filterCommissionYears, updateExportBlockHint });
+    bindLayoutEditor, filterCommissionYears, renderCommissionInterval, updateExportBlockHint });
 })();

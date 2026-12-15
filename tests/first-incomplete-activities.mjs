@@ -207,7 +207,8 @@ const preferences = vm.createContext({
     t: (parts, ...values) => String.raw({ raw: parts }, ...values),
   window: {postMessage: message => messages.push(message)}, extensionVersion: "2.35.0",
   chrome: {storage: {local: {get: (defaults, callback) => callback({...defaults, autoplaySkipCompletedVideos: skipPreference})}}},
-  currentPlatformCourseMap: value => value, commissionCheckEnabled: false,
+  currentPlatformCourseMap: value => value, commissionCheckEnabled: false, commissionIntervalMs: 600_000,
+  commissionStates: { DEFAULT_CHECK_INTERVAL: 10, checkIntervalMs: value => value * 60_000 },
   scheduleCommissionCheck() {}, cancelCommissionCheck() {},
 });
 vm.runInContext(extract("  function sendState(", "  chrome.storage.local.remove(\"startFromFirstIncomplete\");", bridge), preferences);

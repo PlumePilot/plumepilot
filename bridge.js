@@ -55,7 +55,9 @@
   let turboOperationId = null;
   let objectivesStatus = { running: false, stopping: false, message: "" };
   let objectivesOperationId = null;
+  const commissionStates = globalThis.StudyWingCommissionState;
   let commissionCheckEnabled = false;
+  let commissionIntervalMs = commissionStates.checkIntervalMs();
   let chapterLimitStatus = null;
   let courseProgressStatus = null;
   let commissionCheckTimer = null;
@@ -92,7 +94,6 @@
   const COMMISSION_REQUEST = "STUDYWING_COMMISSION_EXAMS_REQUEST";
   const COMMISSION_CANCEL = "STUDYWING_COMMISSION_EXAMS_CANCEL";
   const COMMISSION_CLEAR_MEMORY = "STUDYWING_COMMISSION_EXAMS_CLEAR_MEMORY";
-  const COMMISSION_CHECK_INTERVAL_MS = 10 * 60 * 1000;
   const COMMISSION_RETRY_MS = 60 * 1000;
   const documentToken = location.protocol === "https:" ? crypto.randomUUID() : null;
   globalThis[BRIDGE_INSTANCE_KEY].operationDocument = documentToken;
@@ -142,7 +143,7 @@
   function scheduleCommissionCheckFromCapture(capturedAt) {
     const captured = Number(capturedAt);
     const remaining = Number.isFinite(captured) && captured > 0
-      ? captured + COMMISSION_CHECK_INTERVAL_MS - Date.now()
+      ? captured + commissionIntervalMs - Date.now()
       : 0;
     scheduleCommissionCheck(Math.max(0, remaining) + 250);
   }
@@ -185,6 +186,7 @@
       currentCommissionLeaseId = null;
     }
     const generation = commissionGeneration;
+    const intervalAtClaim = commissionIntervalMs;
     commissionClaimInFlight = true;
     operationMessage({ type: "PEGASO_COMMISSION_CHECK_CLAIM", platformId: PLATFORM_ID, commissionGeneration: generation }, (response) => {
       const failed = chrome.runtime.lastError;
@@ -203,6 +205,10 @@
         requestLatestCommissionResponse(response.leaseId, Number(response.expiresAt));
         const leaseDelay = Math.max(1000, Number(response.expiresAt) - Date.now() + 500);
         scheduleCommissionCheck(leaseDelay);
+        return;
+      }
+      if (intervalAtClaim !== commissionIntervalMs) {
+        scheduleCommissionCheck(0);
         return;
       }
       const nextCheckAt = Number(response?.nextCheckAt);
@@ -317,6 +323,7 @@
         autoplaySkipCompletedVideos: false,
         playbackErrorRecovery: "automatic",
         commissionCheckEnabled: false,
+        commissionCheckInterval: commissionStates.DEFAULT_CHECK_INTERVAL,
         autoplayChapterLimitEnabled: false,
         autoplayChapterLimits: {},
         autoplayChapterLimitSessions: {},
@@ -353,6 +360,7 @@
           enabled: result.enabled !== false || result.courseProgressOverlayEnabled === true }, "*");
         if (initialSync) {
           commissionCheckEnabled = result.commissionCheckEnabled === true;
+          commissionIntervalMs = commissionStates.checkIntervalMs(result.commissionCheckInterval);
           if (commissionCheckEnabled) queryCommissionAuthorization();
         }
       },
@@ -384,7 +392,7 @@
       commissionGeneration = crypto.randomUUID?.();
       cancelCommissionCheck();
       window.postMessage({ type: COMMISSION_CLEAR_MEMORY }, "*");
-      scheduleCommissionCheck(COMMISSION_CHECK_INTERVAL_MS);
+      scheduleCommissionCheck(commissionIntervalMs);
       sendResponse({ accepted: true });
       return;
     }
@@ -729,6 +737,14 @@
       commissionCheckEnabled = changes.commissionCheckEnabled.newValue === true;
       if (commissionCheckEnabled) queryCommissionAuthorization();
       else invalidateCommissionObservation();
+    }
+    if (changes.commissionCheckInterval) {
+      const previousInterval = commissionIntervalMs;
+      commissionIntervalMs = commissionStates.checkIntervalMs(changes.commissionCheckInterval.newValue);
+      // The background recalculates from the last committed result for this
+      // partition/platform. Leave an existing lease or claim undisturbed.
+      if (previousInterval !== commissionIntervalMs && !currentCommissionLeaseId && !commissionClaimInFlight)
+        scheduleCommissionCheck(0);
     }
     if (changes.commissionEnabledAt) queryCommissionAuthorization();
   });
