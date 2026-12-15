@@ -1,5 +1,17 @@
 # PlumePilot — Changelog
 
+## 2.37.1 — Christmas Edition maintenance update
+
+- Restores reliable exam board monitoring from the LMS home and during navigation, including foreground recovery and history display in the floating menu.
+- Adds a synchronized 5- or 10-minute check interval in both menus, with 10 minutes as the default. Checks require a visible supported LMS page and an available authenticated session.
+- Retains all 2.37.0 Christmas Edition announcements in Italian and English. No new permissions.
+
+## 2.37.0 — Christmas Edition
+
+- Adds the Christmas visual style, festive Plume and tab ornaments, winter Pausa? scenery and the Sleigh bells notification sound.
+- Improves Gaming animations, exam-result grouping and year filtering, export reliability and feedback for temporarily unavailable actions.
+- Strengthens extension security and preserves existing Gaming rewards and preferences.
+
 ## 2.36.0 — Italian and English
 
 - Adds a shared language setting for the main menu, floating menu, export tools, and Pausa?.
