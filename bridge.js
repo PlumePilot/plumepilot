@@ -58,6 +58,7 @@
   const commissionStates = globalThis.StudyWingCommissionState;
   let commissionCheckEnabled = false;
   let commissionIntervalMs = commissionStates.checkIntervalMs();
+  let commissionIntervalRevision = 0;
   let chapterLimitStatus = null;
   let courseProgressStatus = null;
   let commissionCheckTimer = null;
@@ -186,7 +187,7 @@
       currentCommissionLeaseId = null;
     }
     const generation = commissionGeneration;
-    const intervalAtClaim = commissionIntervalMs;
+    const intervalAtClaim = commissionIntervalRevision;
     commissionClaimInFlight = true;
     operationMessage({ type: "PEGASO_COMMISSION_CHECK_CLAIM", platformId: PLATFORM_ID, commissionGeneration: generation }, (response) => {
       const failed = chrome.runtime.lastError;
@@ -207,7 +208,7 @@
         scheduleCommissionCheck(leaseDelay);
         return;
       }
-      if (intervalAtClaim !== commissionIntervalMs) {
+      if (intervalAtClaim !== commissionIntervalRevision) {
         scheduleCommissionCheck(0);
         return;
       }
@@ -743,8 +744,10 @@
       commissionIntervalMs = commissionStates.checkIntervalMs(changes.commissionCheckInterval.newValue);
       // The background recalculates from the last committed result for this
       // partition/platform. Leave an existing lease or claim undisturbed.
-      if (previousInterval !== commissionIntervalMs && !currentCommissionLeaseId && !commissionClaimInFlight)
-        scheduleCommissionCheck(0);
+      if (previousInterval !== commissionIntervalMs) {
+        commissionIntervalRevision++;
+        if (!currentCommissionLeaseId && !commissionClaimInFlight) scheduleCommissionCheck(0);
+      }
     }
     if (changes.commissionEnabledAt) queryCommissionAuthorization();
   });

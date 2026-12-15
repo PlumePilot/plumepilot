@@ -635,3 +635,24 @@ test("an interval change ignores a pending throttle response calculated for the 
   assert.equal(f.requests[1].time, capturedAt + 300250);
   assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
 });
+
+
+test("returning to the same preference still refreshes a claim calculated during a change", async () => {
+  const f = fixture(), source = f.page(1);
+  await source.authenticate();
+  await f.enabled(true);
+  await f.advance(minute);
+  const held = f.holdNextClaim();
+  await f.interval(5);
+  assert.equal((await held.claimed).accepted, false);
+  await f.interval(10);
+  await f.interval(5);
+  const count = f.commands.filter(type => type === "PEGASO_COMMISSION_CHECK_CLAIM").length;
+  held.resume();
+  await f.advance(0);
+  assert.equal(f.commands.filter(type => type === "PEGASO_COMMISSION_CHECK_CLAIM").length, count + 1);
+  assert.equal(f.requests.length, 1);
+  await f.advance(4 * minute + 250);
+  assert.equal(f.requests.length, 2);
+  assert.equal((await f.observe()).commissionExamsCapturedAt, f.now());
+});
