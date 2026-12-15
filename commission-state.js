@@ -11,6 +11,10 @@
     UNKNOWN: "unknown",
   });
 
+  const DEFAULT_CHECK_INTERVAL = 10;
+  const normalizeCheckInterval = value => value === 5 ? 5 : DEFAULT_CHECK_INTERVAL;
+  const checkIntervalMs = value => normalizeCheckInterval(value) * 60_000;
+
   function normalizedText(value) {
     return typeof value === "string"
       ? value.trim().replace(/\s+/g, " ").toLocaleLowerCase("it-IT")
@@ -131,6 +135,9 @@
   Object.defineProperty(globalThis, "StudyWingCommissionState", {
     value: Object.freeze({
       STATES,
+      DEFAULT_CHECK_INTERVAL,
+      normalizeCheckInterval,
+      checkIntervalMs,
       classifyExam,
       createSnapshot,
       normalizeStoredSnapshot,

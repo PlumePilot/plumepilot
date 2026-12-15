@@ -15,6 +15,8 @@ const manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8')
 const base="https://plumepilot-fixture.test/";
 const exportProgressOnly = process.argv.includes('--export-progress-only');
 const commissionYearOnly = process.argv.includes('--commission-year-only');
+const commissionObservationOnly = process.argv.includes('--commission-observation-only');
+const commissionIntervalOnly = process.argv.includes('--commission-interval-only');
 const useFirefox = (exportProgressOnly || commissionYearOnly) && process.argv.includes('--firefox');
 const browser=await (useFirefox ? firefox : chromium).launch({executablePath:browserPath,headless:true,
   ...(useFirefox ? { channel: 'moz-firefox' }
@@ -30,7 +32,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false, ...initialPreferences};
   const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
-  if (exportProgressOnly || commissionYearOnly) {
+  if (exportProgressOnly || commissionYearOnly || commissionObservationOnly || commissionIntervalOnly) {
     context.setDefaultTimeout(10000);
     await context.route(/^https?:\/\//, route => route.abort());
   }
@@ -59,8 +61,9 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     window.__commands=[];
     let nextOperationId = 0;
     const changeListeners=[],messageListeners=[];
-    window.__swReceive = message => new Promise(resolve => {
-      if (!messageListeners.some(listener => listener(message, {}, resolve) === true)) resolve(null);
+    window.__swReceive = (message, sender = {}) => new Promise(resolve => {
+      const handled = messageListeners.map(listener => listener(message, sender, resolve));
+      if (!handled.includes(true)) resolve(null);
     });
     const status=()=>window.__swStore.autoplayChapterLimitStatuses?.[courseKey];
     const progress=()=>({courseCode:'COURSE',platformId:platform,available:true,percent:43});
@@ -95,17 +98,25 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
       if(message.type==='PEGASO_GET_OPERATION')return {accepted:true,operation:window.__swStore.pegasoActiveOperation||null};
       if(message.type==='PEGASO_CHAPTER_LIMIT_STATUS_REQUEST')return {accepted:true,status:status()};
       if(message.type==='PEGASO_COURSE_PROGRESS_STATUS_REQUEST')return {accepted:true,status:progress()};
-      if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') return {
-        accepted: true, commissionUnseenExamIds: window.__swStore.commissionUnseenExamIds ?? [],
-        commissionExams: [{ exam_id: 1, title_exam: 'Fixture exam',
-          result: 'caricato-promosso', date_exam: '2026-03-04' }],
-      };
+      if (message.type === 'PEGASO_COMMISSION_OBSERVATION_GET') {
+        if (window.__rejectNextObservation) {
+          window.__rejectNextObservation = false;
+          window.__observationRejected = true;
+          return { accepted: false };
+        }
+        return {
+          accepted: true, commissionUnseenExamIds: window.__swStore.commissionUnseenExamIds ?? [],
+          commissionExamsCapturedAt: window.__swStore.commissionExamsCapturedAt,
+          commissionExams: window.__swStore.commissionExams ?? [{ exam_id: 1, title_exam: 'Fixture exam',
+            result: 'caricato-promosso', date_exam: '2026-03-04' }],
+        };
+      }
       if(message.type==='STUDYWING_SOUND_PREVIEW') return {accepted:true,played:true};
       if(message.type==='STUDYWING_ACHIEVEMENT_CLAIM')return {accepted:false,reason:'fixture'};
       return {accepted:true};
     };
     window.chrome={storage:{local,onChanged:{addListener:fn=>changeListeners.push(fn)}},runtime:{
-      getURL:pathname=>base+pathname,getManifest:()=>manifest,
+      id: 'fixture', getURL:pathname=>base+pathname,getManifest:()=>manifest,
       onMessage:{addListener:fn=>messageListeners.push(fn)},
       sendMessage(message,cb){const value=response(message);if(cb)queueMicrotask(()=>cb(value));else return Promise.resolve(value);},
     },tabs:{query(_options,cb){
@@ -945,8 +956,120 @@ async function checkCommissionYear() {
   console.log(`PASS: ${count} Year/Sound style and focus spacing combinations in both menus`);
 }
 
+async function checkCommissionObservation() {
+  const { popup, floating, context, set } = await pair('standard', 'medium', 'light', 'pegaso', 'reduce', {
+    commissionCheckEnabled: true, commissionExams: [],
+  });
+  const menus = [[popup, '#courseTab', '#examsTab', '#commissionTabBadge', '#commissionExamList'],
+    [floating, '[data-tab="course"]', '[data-tab="exams"]', '[data-role="exams-tab-badge"]', '[data-role="commission-list"]']];
+  try {
+    await set({
+      commissionObservationChanged: 'first-capture',
+      commissionExamsCapturedAt: Date.UTC(2026, 2, 4, 12),
+      commissionUnseenExamIds: ['pegaso:101'],
+      commissionExams: [{ exam_id: 101, platformId: 'pegaso', title_exam: 'Synthetic observation',
+        commission: 'in attesa', date_exam: '2026-03-04' }],
+    });
+    for (const [page, course, , badge] of menus) {
+      assert.equal(await page.locator(course).getAttribute('aria-selected'), 'true');
+      await page.locator(badge).filter({ hasText: /^1$/ }).waitFor();
+    }
+    for (const [page, , exams, , list] of menus) {
+      await page.locator(exams).click();
+      await page.locator(list).getByText('Synthetic observation').waitFor();
+    }
+    await set({ commissionObservationChanged: 'seen', commissionUnseenExamIds: [] });
+    for (const [page, , , badge, list] of menus) {
+      await page.locator(badge).waitFor({ state: 'hidden' });
+      await page.locator(list).getByText('Synthetic observation').waitFor();
+    }
+    assert.match(await popup.locator('#commissionLastCheck').textContent(), /04\/03/);
+
+    await floating.evaluate(() => {
+      history.pushState({}, '', '/home');
+      window.__rejectNextObservation = true;
+    });
+    await set({
+      commissionObservationChanged: 'return-home',
+      commissionExamsCapturedAt: Date.UTC(2026, 2, 5, 12),
+      commissionExams: [{ exam_id: 101, platformId: 'pegaso', title_exam: 'Updated synthetic observation',
+        commission: 'in attesa', date_exam: '2026-03-04' }],
+    });
+    await floating.waitForFunction(() => window.__observationRejected);
+    const floatingList = floating.locator('[data-role="commission-list"]');
+    assert.equal(await floatingList.getByText('Synthetic observation', { exact: true }).isVisible(), true);
+    for (const [page, , , , list] of menus) {
+      await page.locator(list).getByText('Updated synthetic observation').waitFor();
+    }
+    assert.match(await popup.locator('#commissionLastCheck').textContent(), /05\/03/);
+
+    await floating.evaluate(() => window.__swReceive({ type: 'PEGASO_CLEAR_COMMISSION_MEMORY' }, { id: 'fixture' }));
+    await floatingList.getByText('Updated synthetic observation').waitFor({ state: 'detached' });
+    await set({ commissionObservationChanged: 'cleared', commissionExams: [], commissionExamsCapturedAt: null });
+    await popup.locator('#commissionExamList').getByText('Updated synthetic observation').waitFor({ state: 'detached' });
+    assert.deepEqual(errors, [], 'no runtime exceptions');
+    console.log('PASS: both menus retain observations through navigation, recover a rejected read, and clear deleted history');
+  } finally { await context.close(); }
+}
+
+async function checkCommissionInterval() {
+  const intervalSelector = '[data-setting="commission-check-interval"]';
+  for (const [style, extensionTheme] of [['standard', null], ['gaming', null], ['standard', 'christmas']]) {
+    for (const language of ['it', 'en']) {
+      const { popup, floating, context, set } = await pair(style, 'medium', 'light', 'pegaso', 'reduce', {
+        extensionTheme, plumePilotLanguage: language,
+      });
+      try {
+        await popup.locator('#examsTab').click();
+        await floating.locator('[data-tab="exams"]').click();
+        const menus = [[popup, '#commissionCheckEnabled'], [floating, '[data-setting="commission-check-enabled"]']];
+        const label = language === 'en' ? 'Check interval' : 'Intervallo di controllo';
+        const descriptions = minutes => language === 'en'
+          ? `Checks are performed every ${minutes} minutes when the university page is visible and an authenticated session is available.`
+          : `Il controllo viene effettuato ogni ${minutes} minuti quando la pagina universitaria è visibile e la sessione autenticata è disponibile.`;
+        const select = page => page.getByRole('combobox', { name: label, exact: true });
+        async function expectIntervals(value, disabled) {
+          for (const [page] of menus) {
+            await page.waitForFunction(({ intervalSelector, value, disabled }) => {
+              const root = document.querySelector('#studywing-floating-menu-host')?.shadowRoot ?? document;
+              const field = root.querySelector(intervalSelector);
+              return field?.value === value && field.disabled === disabled;
+            }, { intervalSelector, value: String(value), disabled });
+            const description = await select(page).getAttribute('aria-describedby');
+            assert.equal(await page.locator('#' + description).textContent(), descriptions(value));
+            assert.deepEqual(await select(page).locator('option').allTextContents(),
+              language === 'en' ? ['5 minutes', '10 minutes'] : ['5 minuti', '10 minuti']);
+          }
+        }
+        await expectIntervals(10, true);
+        await popup.locator(menus[0][1]).check();
+        await expectIntervals(10, false);
+        await select(popup).selectOption('5');
+        await expectIntervals(5, false);
+        await select(floating).selectOption('10');
+        await expectIntervals(10, false);
+        await select(floating).selectOption('5');
+        await expectIntervals(5, false);
+        await floating.locator(menus[1][1]).uncheck();
+        await expectIntervals(5, true);
+        await popup.reload();
+        await popup.locator('#examsTab').click();
+        await expectIntervals(5, true);
+        await floating.locator(menus[1][1]).check();
+        await expectIntervals(5, false);
+        await set({ commissionCheckInterval: 8 });
+        await expectIntervals(10, false);
+      } finally { await context.close(); }
+    }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+  console.log('PASS: commission interval localization, synchronization and persistence in all three themes');
+}
+
 try {
-  if (commissionYearOnly) await checkCommissionYear();
+  if (commissionIntervalOnly) await checkCommissionInterval();
+  else if (commissionObservationOnly) await checkCommissionObservation();
+  else if (commissionYearOnly) await checkCommissionYear();
   else if (exportProgressOnly) await checkExportProgress();
   else if (process.argv.includes('--notification-sounds-only')) await checkNotificationSounds();
   else if (process.argv.includes('--christmas-polish-only')) await checkChristmasPolish();

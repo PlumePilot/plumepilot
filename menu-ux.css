@@ -126,6 +126,14 @@ html[data-visual-style="gaming"][data-menu-size="small"] .tab-button,
   font: 650 var(--ux-copy-size)/1.4 var(--ux-font);
 }
 
+.commission-interval {
+  margin-block: 8px;
+}
+
+.commission-interval .ux-select-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .ux-select {
   box-sizing: border-box;
   width: 100%;

@@ -261,8 +261,8 @@
       return;
     }
 
-    if (["STUDYWING_AUTH_CONTEXT_RETIRED", "STUDYWING_AUTH_CREDENTIAL_IDLE"].includes(event.data.type) && window === window.top) {
-      if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") retireAcademicCache();
+    if (["STUDYWING_AUTH_CONTEXT_RETIRED", "STUDYWING_ACADEMIC_VISIT_CHANGED", "STUDYWING_AUTH_CREDENTIAL_IDLE"].includes(event.data.type) && window === window.top) {
+      if (event.data.type !== "STUDYWING_AUTH_CREDENTIAL_IDLE") retireAcademicCache();
       else cancelPendingAcademicReads();
       return;
     }

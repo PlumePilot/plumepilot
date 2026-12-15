@@ -79,6 +79,7 @@
     floatingMenuPosition: DEFAULT_POSITION,
     floatingMenuLayout: floatingLayoutApi.DEFAULT_LAYOUT,
     commissionCheckEnabled: false,
+    commissionCheckInterval: commissionStates.DEFAULT_CHECK_INTERVAL,
     studywingAchievements: null,
     gamingCosmetics: { barStyle: "arcane", launcherStyle: "arcane" },
   };
@@ -1554,12 +1555,38 @@
 
   let commissionObservation = {};
   let commissionRefresh = 0;
-  async function refreshCommissionObservation() {
-    const refresh = ++commissionRefresh;
-    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" });
-    if (refresh !== commissionRefresh) return;
-    commissionObservation = settings.commissionCheckEnabled === true && result?.accepted === true ? result : {};
+  let commissionRetryTimer;
+
+  function clearCommissionObservation() {
+    clearTimeout(commissionRetryTimer);
+    commissionRefresh++;
+    commissionObservation = {};
     renderCommissionExams();
+  }
+
+  async function refreshCommissionObservation(retry = true) {
+    clearTimeout(commissionRetryTimer);
+    if (settings.commissionCheckEnabled !== true) {
+      clearCommissionObservation();
+      return;
+    }
+    const refresh = ++commissionRefresh;
+    const result = await runtimeMessage({ type: "PEGASO_COMMISSION_OBSERVATION_GET" }).catch(() => null);
+    if (refresh !== commissionRefresh) return;
+    if (result?.accepted !== true) {
+      // Tab and document URLs can disagree briefly during SPA navigation.
+      // Keep the accepted in-document view until the background answers.
+      if (retry) commissionRetryTimer = setTimeout(() => refreshCommissionObservation(false), 350);
+      return;
+    }
+    commissionObservation = result.commissionCheckEnabled === false ? {} : result;
+    renderCommissionExams();
+  }
+
+  function renderCommissionInterval() {
+    if (!ui) return;
+    menuUx.renderCommissionInterval(ui.commissionInterval, ui.commissionIntervalDescription,
+      settings.commissionCheckEnabled === true, settings.commissionCheckInterval);
   }
 
   function renderCommissionExams() {
@@ -1582,6 +1609,7 @@
     ui.courseTools.setAttribute("aria-disabled", String(!courseAvailable));
     ui.commissionSection.hidden = false;
     ui.commissionEnabled.checked = enabled;
+    renderCommissionInterval();
     ui.commissionDisabled.hidden = enabled;
     ui.commissionContent.hidden = !enabled;
     ui.hide.textContent = t`Nascondi il menu dalla pagina`;
@@ -4018,6 +4046,15 @@
           <div id="studywing-exams-panel" class="menu-tab-panel" data-role="exams-panel" role="tabpanel" aria-labelledby="studywing-exams-tab" hidden>
             <section class="commission-section" data-role="commission-section">
               <label class="setting commission-toggle gaming-control-row"><span>Controlla stato commissione</span><span class="gaming-control-sprite commission-control-sprite" data-role="commission-control-sprite" aria-hidden="true"></span><input data-setting="commission-check-enabled" type="checkbox"></label>
+              <div class="commission-interval">
+                <label class="ux-select-row"><span>Intervallo di controllo</span>
+                  <select class="ux-select" data-setting="commission-check-interval" aria-describedby="studywing-commissionIntervalDescription" disabled>
+                    <option value="5">5 minuti</option>
+                    <option value="10" selected>10 minuti</option>
+                  </select>
+                </label>
+                <p class="ux-copy" id="studywing-commissionIntervalDescription"></p>
+              </div>
               <p class="commission-disabled" data-role="commission-disabled">Il controllo automatico della commissione è disattivato.</p>
               <div class="commission-content" data-role="commission-content" hidden>
               <h2 class="commission-heading">Stato della commissione</h2>
@@ -4354,6 +4391,8 @@
       commissionEnabled: shadow.querySelector(
         '[data-setting="commission-check-enabled"]',
       ),
+      commissionInterval: shadow.querySelector('[data-setting="commission-check-interval"]'),
+      commissionIntervalDescription: shadow.querySelector('#studywing-commissionIntervalDescription'),
       commissionDisabled: shadow.querySelector(
         '[data-role="commission-disabled"]',
       ),
@@ -4499,7 +4538,13 @@
       status.textContent = result?.accepted === true ? t`Dati e cache temporanea degli esami cancellati.`
         : t`Non è stato possibile cancellare i dati. Riprova.`;
       button.disabled = false;
-      refreshCommissionObservation();
+      if (result?.accepted === true) clearCommissionObservation();
+      else refreshCommissionObservation();
+    });
+    ui.commissionInterval.addEventListener("change", () => {
+      settings.commissionCheckInterval = commissionStates.normalizeCheckInterval(Number(ui.commissionInterval.value));
+      renderCommissionInterval();
+      writeSetting("commissionCheckInterval", settings.commissionCheckInterval);
     });
     ui.commissionEnabled.addEventListener("change", () => {
       writeSetting("commissionCheckEnabled", ui.commissionEnabled.checked);
@@ -4846,15 +4891,23 @@
       if (result?.accepted === true) queueProgressOverlayExp(result.awardedExp);
       return;
     }
+    if (event.data.type === "STUDYWING_ACADEMIC_VISIT_CHANGED") {
+      lastNotification = null;
+      observedThresholds.clear();
+      silentlyAcknowledgedThresholds.clear();
+      courseProgressStatus = null;
+      renderLastNotification();
+      renderCourseProgress();
+      refreshCommissionObservation();
+      return;
+    }
     if (event.data.type === "STUDYWING_AUTH_CONTEXT_RETIRED") {
       lastNotification = null;
       observedThresholds.clear();
       silentlyAcknowledgedThresholds.clear();
-      commissionObservation = {};
-      commissionRefresh++;
+      clearCommissionObservation();
       courseProgressStatus = null;
       renderLastNotification();
-      renderCommissionExams();
       renderCourseProgress();
       return;
     }
@@ -4986,10 +5039,15 @@
       renderCourseProgress();
     }
     if (changes.pegasoOperationChanged) refreshOperation();
+    if (changes.commissionCheckInterval || changes.commissionCheckEnabled) renderCommissionInterval();
     if (changes.commissionCheckEnabled || changes.commissionObservationChanged) refreshCommissionObservation();
   });
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "PEGASO_CLEAR_COMMISSION_MEMORY" && sender.id === chrome.runtime.id && !sender.tab) {
+      clearCommissionObservation();
+      return;
+    }
     if (message?.type === "PEGASO_CONTINUOUS_FULLSCREEN_AVAILABILITY") {
       sendResponse({ available: continuousFullscreenAvailable() });
     }
@@ -5055,4 +5113,8 @@
     scheduleMascotIdle();
   });
   document.addEventListener("visibilitychange", scheduleMascotIdle);
+  window.addEventListener("pagehide", clearCommissionObservation);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) refreshCommissionObservation();
+  });
 })();

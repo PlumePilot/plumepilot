@@ -257,6 +257,15 @@
             <input id="commissionCheckEnabled" type="checkbox">
           </div>
         </div>
+        <div class="commission-interval">
+          <label class="ux-select-row"><span>Intervallo di controllo</span>
+            <select class="ux-select" data-setting="commission-check-interval" aria-describedby="commissionIntervalDescription" disabled>
+              <option value="5">5 minuti</option>
+              <option value="10" selected>10 minuti</option>
+            </select>
+          </label>
+          <p class="ux-copy" id="commissionIntervalDescription"></p>
+        </div>
         <p id="commissionDisabled" class="ux-copy">Il controllo automatico della commissione è disattivato.</p>
         <div id="commissionInfo" class="info-panel" hidden>Questo controllo riguarda il giudizio della commissione sull’esame svolto online. Dopo l’analisi del video, la prova viene considerata valida oppure no. Il verdetto arriva solitamente prima che sulla piattaforma compaia la possibilità di confermare o rifiutare il voto; gli esiti caricati sono raccolti nel sottomenù.</div>
 

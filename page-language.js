@@ -107,6 +107,9 @@
 })();
 
 globalThis.PlumePilotLanguage.addMessages({
+  "PlumePilot 2.37.1 — Christmas Edition": "PlumePilot 2.37.1 — Christmas Edition",
+  "Controllo commissione migliorato": "Improved exam board monitoring",
+  "Migliorata l'affidabilità del monitoraggio durante la navigazione. Ora puoi scegliere un intervallo di controllo di 5 o 10 minuti.": "Improved monitoring reliability while navigating the platform. You can now choose a check interval of 5 or 10 minutes.",
   "PlumePilot 2.37.0 — Christmas Edition": "PlumePilot 2.37.0 — Christmas Edition",
   "È arrivato il Natale! Scopri il nuovo tema, Pausa? in versione invernale e il suono Campanelli.": "Christmas is here! Discover the new theme, a winter edition of Pausa?, and the Sleigh bells sound.",
   "Un nuovo tema natalizio": "A new Christmas theme",
@@ -460,6 +463,10 @@ globalThis.PlumePilotLanguage.addMessages({
   "Nascondi il messaggio": "Hide the message",
   "Nato inizialmente come strumento personale, PlumePilot è pensato per gli studenti che desiderano organizzare meglio la fruizione dei corsi e utilizzare strumenti aggiuntivi per lo studio.": "PlumePilot began as a personal tool and helps students organize their coursework and use additional study tools.",
   "Nei nuovi quiz HTML, incolla testo formattato o Markdown in Spiegazione e Osservazioni. Gli elenchi numerati conservano il numero di partenza e il testo nei blocchi di codice resta letterale.": "In new HTML quizzes, paste formatted text or Markdown into Explanation and Observations. Numbered lists retain their starting number, and code blocks preserve their literal text.",
+  "Intervallo di controllo": "Check interval",
+  "5 minuti": "5 minutes",
+  "10 minuti": "10 minutes",
+  "Il controllo viene effettuato ogni $1 minuti quando la pagina universitaria è visibile e la sessione autenticata è disponibile.": "Checks are performed every $1 minutes when the university page is visible and an authenticated session is available.",
   "Nessun esame da mostrare. Il controllo partirà quando l’autenticazione di una piattaforma supportata sarà disponibile.": "No exams to show. Checking starts once a supported platform is authenticated.",
   "Nessun esame da mostrare. Il controllo partirà quando la piattaforma renderà disponibile la sessione autenticata.": "No exams to show. Checking starts once the platform makes the authenticated session available.",
   "Nessun esame in attesa o ancora da confermare.": "No exams are pending or awaiting confirmation.",
