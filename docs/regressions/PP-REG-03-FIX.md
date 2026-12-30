@@ -1,10 +1,10 @@
 # PP-REG-03-FIX — Floating-menu stale-context recovery
 
-**Historical status: owner acceptance FAILED (2026-12-30); not integrated.** See [PP-REG-03-FIX.2](PP-REG-03-FIX.2.md) for the failure, investigation and new candidate. Base: tag `v2.37.1`, commit `bb7b4352b06c65288435294c5c4a7600dc55ff4c`; local branch `fix/pp-reg-03-floating-stale-context`. No version bump, tag, remote write, PR, Actions run or integration.
+**Historical status: owner acceptance FAILED (2026-12-30); not integrated.** See [PP-REG-03-FIX.2](PP-REG-03-FIX.2.md) for the failure, investigation and subsequently accepted FIX.2 candidate. Base: tag `v2.37.1`, commit `bb7b4352b06c65288435294c5c4a7600dc55ff4c`; local branch `fix/pp-reg-03-floating-stale-context`. No version bump, tag, remote write, PR, Actions run or integration.
 
 ## Previous owner-reported acceptance (2026-12-30)
 
-Windows, real LMS, **unpacked** update v2.36.0 → v2.37.1; not a signed/store-delivered update. The owner reported preserved preferences, Gaming rewards and commission history; an export rejection with the LMS document left open; correct refresh feedback in the main popup; a disabled floating export button without feedback or an actual export; and normal operation after refreshing the LMS document. The owner reported these observations; no raw browser trace was supplied. This confirms a floating-menu UX/state recovery problem, not an authorization bypass. The fixed candidate has not yet been accepted.
+Windows, real LMS, **unpacked** update v2.36.0 → v2.37.1; not a signed/store-delivered update. The owner reported preserved preferences, Gaming rewards and commission history; an export rejection with the LMS document left open; correct refresh feedback in the main popup; a disabled floating export button without feedback or an actual export; and normal operation after refreshing the LMS document. The owner reported these observations; no raw browser trace was supplied. This confirms a floating-menu UX/state recovery problem, not an authorization bypass. FIX.1 later failed owner acceptance; FIX.2 subsequently passed according to the owner (see linked report).
 
 ## Root cause and changes
 
@@ -28,7 +28,7 @@ Linux, Node 24.24.0, JSZip 3.10.1. No GitHub Actions.
 - Complete Node regression command PASS 199/199 (includes the focused tests and runtime dispatcher tests).
 - Chrome, Firefox, Edge and AMO source archive build/validation PASS, including SHA-256 checksums. Chrome candidate delivered for owner testing; manifests intentionally retain 2.37.1.
 - Browser fixture BLOCKED before page launch: `/usr/bin/chromium` exists but its target `/usr/lib/chromium/chromium` does not. No claim of Chromium DOM fixture success or installed browser acceptance; Firefox and Edge runtime UI not tested. No browser downloads or alternative network provisioning performed.
-- Real LMS and native unpacked update acceptance of the fixed candidate remain pending. No signed-store update tested.
+- At this historical checkpoint the fixed candidate was awaiting acceptance; FIX.1 later failed. FIX.2 acceptance is recorded separately. No signed-store update tested.
 
 ## Owner acceptance (Chrome, Windows)
 

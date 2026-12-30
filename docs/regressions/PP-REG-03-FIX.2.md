@@ -1,12 +1,20 @@
-# PP-REG-03-FIX.2 — Owner acceptance failure and stale floating UI
+# PP-REG-03-FIX.2 — Stale floating UI investigation and accepted remediation
 
-**Status: local candidate; new owner acceptance pending.** Previous FIX.1 owner acceptance **FAILED**. Base tag `v2.37.1` (`bb7b4352b06c65288435294c5c4a7600dc55ff4c`), previous local checkpoint `0bcaa475e15ef80e9bfc02c3c2e450e4ef70e63e`, local branch `fix/pp-reg-03-floating-stale-context-v2`. No integration, version bump, PR, tag, remote write or GitHub Actions.
+**Status: REG-03 CLOSED — owner-reported manual acceptance PASS (2026-12-30); integration and release pending.** Previous FIX.1 owner acceptance **FAILED**. Base tag `v2.37.1` (`bb7b4352b06c65288435294c5c4a7600dc55ff4c`), previous local checkpoint `0bcaa475e15ef80e9bfc02c3c2e450e4ef70e63e`, local branch `fix/pp-reg-03-floating-stale-context-v2`. No integration, version bump, PR or tag in this closure. FIX.2 was prepared and validated locally without Actions; closure authorizes only a CI-free publication of this fix branch.
 
-## Owner evidence (2026-12-30)
+## Historical failed owner acceptance (2026-12-30)
 
 Windows, real LMS, unpacked extension update leaving the course document open. The owner reported that the main popup displayed the refresh-page message; the floating menu did not; handout export became disabled without a collection; the current floating notification could not be dismissed; a manual LMS refresh restored functionality. This is not a signed store update. No raw runtime error trace, selected DevTools execution context or evidence identifying the resident floating script was supplied.
 
-The previous qualification is superseded by this failure, not silently counted as a pass.
+The FIX.1 qualification was superseded by this failure, not silently counted as a pass.
+
+## PP-REG-03-CLOSE — Owner acceptance (2026-12-30)
+
+**PASS (owner-reported):** the owner completed manual acceptance on Windows and reported that all tests passed, including the transition between the corrected fixtures. The acceptance concerns the corrected candidate at `f18aaec407ab59af5d763a028b870ea76b7db73d` and the real LMS/unpacked update scenario, not a signed store delivery. The earlier failed FIX.1 acceptance remains historical evidence.
+
+The owner is the source of the final verdict. No new raw browser traces, Chrome version, individual case results, marker values or separate automatic-versus-native-fallback observations were supplied with the closure report. No claim is made that the previously blocked synthetic Chromium fixture ran in Cloud or that unpatched resident DOM was retroactively repaired. The existing coverage boundaries below remain in force. No acceptance rerun is requested or performed.
+
+**Remaining release gates:** explicit integration authorization, authorized integration/release validation and target-browser packaging checks, version/release decisions and store publication approval. Signed store-update behavior remains unverified; any such qualification must be recorded separately from unpacked acceptance. See [roadmap](../ROADMAP.md).
 
 ## Package verification and root cause
 
@@ -44,7 +52,7 @@ PlumePilot's manifest statically injects the floating menu in the isolated world
 | Same, but menu was closed or DOM removed by the browser | If no event handler or visible panel remains, use the popup refresh guidance; no promise of automatic recovery. |
 | Runtime still appears live but never returns a callback | No false busy display or repeat request; manual recovery disclosure and manual refresh are available. No timeout-based claim about whether an operation actually started. |
 
-The browser may still remove DOM or prevent interactions entirely. Real browser acceptance is required for the native controls and actual upgrade lifecycle; the source and VM tests alone cannot establish that either browser-level scenario passes.
+The browser may still remove DOM or prevent interactions entirely. Source and VM tests alone cannot establish browser-level outcomes. The subsequent owner-reported Windows unpacked acceptance supplies the manual verdict, but does not expand these coverage boundaries or establish signed store behavior.
 
 ## Modified files
 
@@ -65,10 +73,10 @@ Node.js 24.24.0, JSZip 3.10.1.
 - Focused tests PASS 75/75 (includes 56 prior cases adapted to distinct recovery modes).
 - Full Node regression suite PASS 218/218, including runtime dispatcher tests.
 - Chrome, Edge, Firefox and AMO source build/validation and SHA-256 verification: PASS.
-- Browser fixture BLOCKED before launching Chromium: `/usr/bin/chromium` exists but `/usr/lib/chromium/chromium` is absent. New native DOM test has been written and syntax-checked, **not executed**. No actual Chrome/Edge/Firefox installed-runtime result, nor real LMS result, for FIX.2.
+- Browser fixture BLOCKED before launching Chromium: `/usr/bin/chromium` exists but `/usr/lib/chromium/chromium` is absent. New native DOM test has been written and syntax-checked, **not executed**. No local actual Chrome/Edge/Firefox installed-runtime or real LMS result for FIX.2; the separate Windows owner acceptance above is not a local test execution.
 - Chrome acceptance ZIP (version stays 2.37.1): SHA-256 `89c69ce16b87252572974277d6a0265ae8d5086b2a511b37af96b79093c64ae1`.
 
-## Owner acceptance protocol (actual Chrome, Windows, unpacked)
+## Historical owner acceptance protocol (actual Chrome, Windows, unpacked)
 
 Use a dedicated unpacked install and the **same extension ID/directory** during reload. Keep the store extension disabled in that test profile. Do not clear storage. Repeat in Italian and English after selecting the desired language while the candidate is live.
 
@@ -92,4 +100,4 @@ Use a dedicated unpacked install and the **same extension ID/directory** during 
 5. Rerun the read-only marker check. State `"invalidated"` indicates the local recovery handler ran; null with a working native disclosure indicates only the manual fallback was observed (does not prove every handler was removed). If desired, DevTools' execution-context selector may expose the old PlumePilot isolated context. Without sending any message, check `Boolean(globalThis.chrome?.runtime?.id)` there, catching exceptions. Record only present/absent/exception/not selectable; a present ID alone does not prove messaging works. Never share credentials or full console/network logs.
 6. Manually refresh the LMS page and expect normal operation, no stale message, preserved preferences, Gaming rewards, commission history and unchanged playback. Repeat a cancellation case if an active collection remains after invalidation; no automatic cancellation or retry by the stale UI is permitted. If the menu had been closed and is no longer openable, the popup still supplies refresh guidance; record that documented limitation.
 
-Keep separate verdicts for ordinary export, old-to-new limitation, FIX.2 → unpacked reload with automatic guard, FIX.2 → unpacked reload with manual native fallback, and post-refresh recovery. This is not a signed store delivery test. Stop before integration and await explicit owner authorization.
+Keep separate verdicts for ordinary export, old-to-new limitation, FIX.2 → unpacked reload with automatic guard, FIX.2 → unpacked reload with manual native fallback, and post-refresh recovery. This is not a signed store delivery test. This protocol is retained for traceability; owner acceptance is now reported PASS and is not being reopened. Stop before integration and await explicit owner authorization.
