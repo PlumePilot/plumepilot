@@ -1068,61 +1068,128 @@ async function checkCommissionInterval() {
 }
 
 async function checkFloatingExportRecovery() {
+  // Synthetic browser fixture, NOT a real installed-extension reload.
+  const buttonFor = (page, kind) => page.locator(kind === 'materials' ? '[data-action="materials"]' : '[data-action="test-collection"]');
+  const expectedFor = language => language === 'it'
+    ? 'Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.'
+    : 'Could not start the operation. Reload the course page and try again.';
+  async function mockExports(page) {
+    await page.evaluate(() => {
+      const original = chrome.runtime.sendMessage.bind(chrome.runtime);
+      window.__exportAttempts = [];
+      chrome.runtime.sendMessage = (message, callback) => {
+        if (!['PEGASO_START_EXPORT', 'PEGASO_START_TEST_EXPORT', 'PEGASO_CANCEL_EXPORT'].includes(message.type))
+          return original(message, callback);
+        window.__exportAttempts.push(message.type);
+        if (window.__exportFailure === 'throw') throw new Error('Extension context invalidated.');
+        queueMicrotask(() => {
+          if (window.__exportFailure === 'lastError') {
+            chrome.runtime.lastError = { message: 'Receiving end does not exist.' };
+            callback(undefined);
+            delete chrome.runtime.lastError;
+          } else callback(window.__exportFailure === 'accept' ? { accepted: true } : { accepted: false });
+        });
+      };
+    });
+  }
+  async function assertRecovery(page, expected, invalidated) {
+    const recovery = page.locator('[data-role="context-recovery"]');
+    await recovery.locator('p').filter({ hasText: expected }).waitFor({ state: 'visible' });
+    assert.equal(await recovery.getAttribute('data-invalidated'), invalidated ? 'true' : null);
+    assert.equal(await page.locator('.body').isVisible(), false);
+    assert.equal(await page.locator('[data-role="active-operation-banner"]').isVisible(), false);
+  }
+  async function notify(page, message) {
+    await page.evaluate(message => window.postMessage({
+      type: 'STUDYWING_NOTIFICATION_UPDATED', notification: { message, level: 'info' },
+    }, '*'), message);
+    await page.locator('[data-role="last-notification"]').filter({ hasText: message }).waitFor({ state: 'visible' });
+  }
   for (const language of ['it', 'en']) {
+    const expected = expectedFor(language);
     const { floating, context, set } = await pair('standard', 'medium', 'light', 'pegaso', 'reduce', { plumePilotLanguage: language });
     try {
-      const expected = language === 'it'
-        ? 'Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.'
-        : 'Could not start the operation. Reload the course page and try again.';
       const footer = floating.locator('[data-role="status"]');
       const banner = floating.locator('[data-role="active-operation-banner"]');
-      await floating.evaluate(() => {
-        const original = chrome.runtime.sendMessage.bind(chrome.runtime);
-        window.__exportAttempts = [];
-        chrome.runtime.sendMessage = (message, callback) => {
-          if (!['PEGASO_START_EXPORT', 'PEGASO_START_TEST_EXPORT', 'PEGASO_CANCEL_EXPORT'].includes(message.type))
-            return original(message, callback);
-          window.__exportAttempts.push(message.type);
-          if (window.__exportFailure === 'throw') throw new Error('Extension context invalidated.');
-          queueMicrotask(() => {
-            if (window.__exportFailure === 'lastError') {
-              chrome.runtime.lastError = { message: 'Extension context invalidated.' };
-              callback(undefined);
-              delete chrome.runtime.lastError;
-            } else callback(window.__exportFailure === 'accept' ? { accepted: true } : { accepted: false });
-          });
-        };
-      });
+      const recovery = floating.locator('[data-role="context-recovery"]');
+      assert.equal(await floating.locator('#studywing-floating-menu-host').getAttribute('data-plumepilot-recovery'), '2');
+      await mockExports(floating);
       for (const kind of ['materials', 'tests']) {
-        const button = floating.locator(kind === 'materials' ? '[data-action="materials"]' : '[data-action="test-collection"]');
-        for (const failure of ['denied', 'throw', 'lastError']) {
+        const button = buttonFor(floating, kind);
+        for (const failure of ['denied', 'lastError']) {
           await floating.evaluate(mode => { window.__exportFailure = mode; window.__exportAttempts = []; }, failure);
           await button.click();
           await footer.filter({ hasText: expected }).waitFor({ state: 'visible' });
           assert.equal(await footer.getAttribute('data-error'), 'true');
           assert.equal(await button.isEnabled(), true);
           assert.equal(await banner.isVisible(), false);
+          assert.equal(await recovery.getAttribute('open'), null);
           assert.deepEqual(await floating.evaluate(() => window.__exportAttempts),
             [kind === 'materials' ? 'PEGASO_START_EXPORT' : 'PEGASO_START_TEST_EXPORT']);
         }
-        // A subsequent acknowledged start still works; a normal status signal
-        // changes the action to cancel and the next signal restores idle.
+        // A subsequent acknowledged start and cancellation still work.
         await floating.evaluate(() => { window.__exportFailure = 'accept'; window.__exportAttempts = []; });
         await button.click();
         await set({ pegasoActiveOperation: { id: 'recovery-fixture', kind, phase: 'collecting', message: 'Fixture collection' } });
         await banner.filter({ hasText: 'Fixture collection' }).waitFor({ state: 'visible' });
         assert.equal(await button.isEnabled(), true);
-        await floating.evaluate(() => { window.__exportFailure = 'throw'; });
+        assert.equal(await footer.getAttribute('data-error'), 'false');
         await button.click();
-        await footer.filter({ hasText: expected }).waitFor({ state: 'visible' });
-        assert.equal(await banner.isVisible(), false);
-        assert.equal(await button.isEnabled(), true);
         assert.deepEqual(await floating.evaluate(() => window.__exportAttempts),
           [kind === 'materials' ? 'PEGASO_START_EXPORT' : 'PEGASO_START_TEST_EXPORT', 'PEGASO_CANCEL_EXPORT']);
         await set({ pegasoActiveOperation: null });
+        await banner.waitFor({ state: 'hidden' });
       }
-      console.log(`PASS: floating export recovery (${language}), both starts and invalidated cancellation`);
+
+      // Live native notification dismissal still clears the local notification.
+      await notify(floating, 'Fixture notification');
+      await floating.locator('[data-action="dismiss-last-notification"]').click();
+      await floating.locator('[data-role="last-notification"]').waitFor({ state: 'hidden' });
+      await notify(floating, 'New fixture notification');
+      const snapshot = await floating.locator('#studywing-floating-menu-host').evaluate(host => ({
+        html: host.shadowRoot.innerHTML,
+        attributes: Array.from(host.attributes, ({ name, value }) => [name, value]),
+      }));
+      // Copy only the rendered HTML/CSS into a clean document: no PlumePilot
+      // scripts, event handlers or extension APIs. This specifically models inert UI.
+      const nativeContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      try {
+        await nativeContext.route(/^https?:\/\//, route => route.abort());
+        const native = await nativeContext.newPage();
+        await native.setContent('<!doctype html><html><body></body></html>');
+        await native.evaluate(({ html, attributes }) => {
+          const host = document.createElement('div');
+          for (const [name, value] of attributes) host.setAttribute(name, value);
+          host.attachShadow({ mode: 'open' }).innerHTML = html;
+          document.body.append(host);
+        }, snapshot);
+        const notification = native.locator('[data-role="last-notification"]');
+        assert.equal(await notification.isVisible(), true);
+        await native.locator('[data-action="dismiss-last-notification"]').click();
+        await notification.waitFor({ state: 'hidden' });
+        const nativeRecovery = native.locator('[data-role="context-recovery"]');
+        await nativeRecovery.locator('summary').click();
+        await assertRecovery(native, expected, false);
+        await nativeRecovery.locator('summary').click();
+        await native.locator('.body').waitFor({ state: 'visible' });
+      } finally { await nativeContext.close(); }
+
+      // Missing runtime ID: capture handler intercepts the action, no message.
+      await floating.evaluate(() => { delete chrome.runtime.id; window.__exportAttempts = []; });
+      await buttonFor(floating, 'materials').click();
+      await assertRecovery(floating, expected, true);
+      assert.deepEqual(await floating.evaluate(() => window.__exportAttempts), []);
+      console.log(`PASS: synthetic live rejection, native inert DOM and missing runtime ID (${language})`);
     } finally { await context.close(); }
+    const invalidated = await pair('standard', 'medium', 'light', 'pegaso', 'reduce', { plumePilotLanguage: language });
+    try {
+      await mockExports(invalidated.floating);
+      await invalidated.floating.evaluate(() => { window.__exportFailure = 'throw'; });
+      await buttonFor(invalidated.floating, 'tests').click();
+      await assertRecovery(invalidated.floating, expected, true);
+      assert.deepEqual(await invalidated.floating.evaluate(() => window.__exportAttempts), ['PEGASO_START_TEST_EXPORT']);
+      console.log(`PASS: synthetic invalidated exception (${language})`);
+    } finally { await invalidated.context.close(); }
   }
   assert.deepEqual(errors, [], 'no runtime exceptions');
 }

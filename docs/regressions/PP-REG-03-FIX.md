@@ -1,6 +1,6 @@
 # PP-REG-03-FIX — Floating-menu stale-context recovery
 
-**Status: ready for owner acceptance, not integrated.** Base: tag `v2.37.1`, commit `bb7b4352b06c65288435294c5c4a7600dc55ff4c`; local branch `fix/pp-reg-03-floating-stale-context`. No version bump, tag, remote write, PR, Actions run or integration.
+**Historical status: owner acceptance FAILED (2026-12-30); not integrated.** See [PP-REG-03-FIX.2](PP-REG-03-FIX.2.md) for the failure, investigation and new candidate. Base: tag `v2.37.1`, commit `bb7b4352b06c65288435294c5c4a7600dc55ff4c`; local branch `fix/pp-reg-03-floating-stale-context`. No version bump, tag, remote write, PR, Actions run or integration.
 
 ## Previous owner-reported acceptance (2026-12-30)
 

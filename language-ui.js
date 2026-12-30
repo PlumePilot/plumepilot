@@ -326,6 +326,7 @@ globalThis.PlumePilotLanguage.addMessages({
   "Menu da taschino": "Pocket menu",
   "Menu fluttuante più leggibile": "Clearer floating menu",
   "Menu PlumePilot": "PlumePilot menu",
+  "Menu non risponde?": "Menu not responding?",
   "Modalità API — modulo $1/$2\n": "API mode — module $1/$2\n",
   "Mostra altro": "Show more",
   "Mostra i controlli principali di PlumePilot direttamente nella pagina del corso. Il menu compare solo nella pagina che contiene l’elenco delle lezioni. Puoi trascinare l’icona lungo il bordo della finestra per scegliere la posizione.": "Shows PlumePilot’s main controls on the course page that lists the lessons. Drag the icon along the edge of the window to move it.",

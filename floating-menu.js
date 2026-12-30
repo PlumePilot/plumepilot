@@ -1000,24 +1000,63 @@
     setTimeout(placePanel, 0);
   }
 
+  // A stale document proof and an orphaned extension context are different:
+  // the former can receive a denial; the latter cannot use extension APIs.
+  function floatingContextAvailable() {
+    try {
+      return Boolean(extensionId) && globalThis.chrome?.runtime?.id === extensionId;
+    } catch {
+      return false;
+    }
+  }
+
+  function showFloatingRecovery() {
+    if (!ui) return;
+    ++operationRefresh;
+    settings.pegasoActiveOperation = null;
+    ui.activeOperationBanner.hidden = true;
+    ui.recovery.open = true;
+    ui.recovery.dataset.invalidated = "true";
+    if (host) host.dataset.plumepilotRecoveryState = "invalidated";
+    ui.recoverySummary.hidden = true;
+    ui.panel.hidden = false;
+    ui.launcher.setAttribute("aria-expanded", "true");
+    placePanel();
+  }
+
+  function guardFloatingContext(event) {
+    if (!ui || (ui.recovery.dataset.invalidated !== "true" && floatingContextAvailable())) return;
+    // The native disclosure and dismissal need no extension APIs. The ordinary
+    // panel close also only changes its local DOM.
+    const path = event.composedPath();
+    if ([ui.recovery, ui.close, ui.dismissLastNotification].some(element => path.includes(element))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    showFloatingRecovery();
+  }
+
   function runtimeMessage(message) {
     return new Promise((resolve) => {
-      const unavailable = () => resolve({ accepted: false, transportFailed: true });
+      const unavailable = (error) => resolve({
+        accepted: false,
+        reason: error?.message,
+        transportFailed: true,
+        contextInvalidated: !floatingContextAvailable() || /^Extension context invalidated\.?$/i.test(error?.message || ""),
+      });
       try {
         chrome.runtime.sendMessage(message.type.startsWith("PEGASO_")
           ? { ...message, documentToken: globalThis[Symbol.for("studywing.bridge.instance")]?.operationDocument }
           : message, (response) => {
           try {
             const error = chrome.runtime.lastError;
-            if (error) resolve({ accepted: false, reason: error.message, transportFailed: true });
+            if (error) unavailable(error);
             else resolve(response);
-          } catch {
-            unavailable();
+          } catch (error) {
+            unavailable(error);
           }
         });
-      } catch {
-        // An update can invalidate the content script before sendMessage even runs.
-        unavailable();
+      } catch (error) {
+        unavailable(error);
       }
     });
   }
@@ -1222,12 +1261,20 @@
   function renderLastNotification() {
     if (!ui) return;
     ui.lastNotification.hidden = !lastNotification;
+    ui.lastNotification.open = Boolean(lastNotification);
     if (!lastNotification) return;
     ui.lastNotification.dataset.level = lastNotification.level || "info";
     ui.lastNotificationText.textContent = localized(lastNotification.message) || "";
     ui.lastNotificationTime.textContent = formatNotificationTime(
       lastNotification.createdAt,
     );
+  }
+
+  function onLastNotificationToggle(event) {
+    if (ui?.lastNotification !== event.currentTarget || ui.lastNotification.open || ui.lastNotification.hidden) return;
+    lastNotification = null;
+    ui.lastNotification.dataset.expanded = "false";
+    renderLastNotification();
   }
 
   function flameLevelForLimit(value, maximum) {
@@ -2064,31 +2111,49 @@
     );
   }
 
+  let exportRequestPending = false;
   async function requestExport(message, sprite = null) {
-    const response = await runtimeMessage(message);
-    if (response?.accepted) {
-      if (sprite) actionAnimations.play(sprite);
+    if (!floatingContextAvailable() || ui?.recovery.dataset.invalidated === "true") {
+      showFloatingRecovery();
       return;
     }
-    if (response?.operation) {
-      // A real operation may already own the collection; preserve its busy state.
-      settings.pegasoActiveOperation = response.operation;
-      renderOperation();
-      return;
-    }
-    if (settings.pegasoActiveOperation) {
-      if (response && !response.transportFailed) {
-        // A denial does not prove that a collection stopped. Read its current status
-        // once, without retrying the export or modifying the background operation.
-        await refreshOperation();
-      } else {
-        // The old document cannot reach the runtime. Discard only its local view.
-        ++operationRefresh;
-        settings.pegasoActiveOperation = null;
+    // Guard duplicate submissions in memory. Do not project an operation or
+    // disable an idle export button before the background acknowledges it.
+    if (exportRequestPending) return;
+    exportRequestPending = true;
+    try {
+      setFeedback("");
+      const response = await runtimeMessage(message);
+      if (response?.contextInvalidated || !floatingContextAvailable() || ui?.recovery.dataset.invalidated === "true") {
+        showFloatingRecovery();
+        return;
       }
+      if (response?.accepted) {
+        if (sprite) actionAnimations.play(sprite);
+        return;
+      }
+      if (response?.operation) {
+        // A real operation may already own the collection; preserve its busy state.
+        settings.pegasoActiveOperation = response.operation;
+        renderOperation();
+        return;
+      }
+      if (settings.pegasoActiveOperation) {
+        if (response && !response.transportFailed) {
+          // A denial does not prove that a collection stopped. Read its current status
+          // once, without retrying the export or modifying the background operation.
+          await refreshOperation();
+        } else {
+          ++operationRefresh;
+          settings.pegasoActiveOperation = null;
+        }
+      }
+      renderOperation();
+      if (!floatingContextAvailable()) showFloatingRecovery();
+      else setFeedback(t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`, true);
+    } finally {
+      exportRequestPending = false;
     }
-    renderOperation();
-    setFeedback(t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`, true);
   }
 
   async function toggleTestExport() {
@@ -2097,14 +2162,12 @@
     const collecting =
       operation?.kind === "tests" && operation.phase === "collecting";
     if (collecting) {
-      setFeedback(t`Interruzione della raccolta dei test…`);
       await requestExport({
         type: "PEGASO_CANCEL_EXPORT",
         operationId: operation.id,
       });
       return;
     }
-    setFeedback(t`Avvio della raccolta dei test…`);
     await requestExport({
       type: "PEGASO_START_TEST_EXPORT",
       requestSource: "floating-menu",
@@ -2112,14 +2175,11 @@
   }
 
   async function startMaterialsExport() {
-    const sprite = ui.materialsSprite;
-    setFeedback(t`Avvio della raccolta delle dispense…`);
-    ui.materials.disabled = true;
     await requestExport({
       type: "PEGASO_START_EXPORT",
       format: "materials",
       requestSource: "floating-menu",
-    }, sprite);
+    }, ui.materialsSprite);
   }
 
   async function toggleMaterialsExport() {
@@ -2128,7 +2188,6 @@
       await startMaterialsExport();
       return;
     }
-    setFeedback(t`Interruzione della raccolta delle dispense…`);
     await requestExport({
       type: "PEGASO_CANCEL_EXPORT",
       operationId: operation.id,
@@ -2158,6 +2217,7 @@
     host = document.createElement("div");
     host.id = HOST_ID;
     host.dataset.plumepilotExtension = extensionId;
+    host.dataset.plumepilotRecovery = "2";
     applyTheme();
     applyVisualStyle();
     applyMenuSize();
@@ -2675,6 +2735,26 @@
           font-size: 20px;
           line-height: 1;
           cursor: pointer;
+        }
+        /* Native fallback: works even if the script's listeners no longer run. */
+        .context-recovery {
+          flex: 0 0 auto;
+          margin: 5px 12px 0;
+          font-size: 11px;
+          color: var(--sw-muted);
+        }
+        .context-recovery > summary { cursor: pointer; }
+        .context-recovery[open] {
+          margin-bottom: 10px;
+          padding: 8px;
+          border: 1px solid var(--sw-border);
+          border-radius: 8px;
+          color: var(--sw-danger-text);
+        }
+        .context-recovery > p { margin: 4px 0 0; line-height: 1.4; }
+        .context-recovery[open] ~ :is(.menu-tabs, .ux-operation-banner, .body),
+        .context-recovery[data-invalidated="true"] ~ :is(.menu-tabs, .ux-operation-banner, .body) {
+          display: none !important;
         }
         .body {
           min-height: 0;
@@ -3673,6 +3753,7 @@
           border-radius: 9px;
           background: var(--sw-elevated);
         }
+        .last-notification:not([open]) { display: none !important; }
         .last-notification[data-level="success"] { border-left-color: var(--sw-success-text); }
         .last-notification[data-level="warning"] { border-left-color: var(--sw-warning-text); }
         .last-notification[data-level="error"] { border-left-color: var(--sw-danger-text); }
@@ -3733,6 +3814,9 @@
         :host([data-menu-size="medium"]) .exam-title { font-size: 12px; }
         :host([data-menu-size="large"]) .exam-title { font-size: 13px; }
         .last-notification-dismiss {
+          display: block;
+          list-style: none;
+          text-align: center;
           position: absolute;
           top: 5px;
           right: 5px;
@@ -3747,6 +3831,7 @@
           line-height: 25px;
           cursor: pointer;
         }
+        .last-notification-dismiss::-webkit-details-marker { display: none; }
         .last-notification-dismiss:hover { color: var(--sw-danger-text); background: var(--sw-danger-bg); }
         .hide-menu {
           display: block;
@@ -3938,6 +4023,10 @@
           <span class="christmas-header-tree" aria-hidden="true"></span>
           <button class="close" type="button" aria-label="Riduci il menu" title="Riduci">−</button>
         </div>
+        <details class="context-recovery" data-role="context-recovery">
+          <summary>Menu non risponde?</summary>
+          <p>Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.</p>
+        </details>
         <nav class="menu-tabs" data-count="4" role="tablist" aria-label="Sezioni del menu PlumePilot">
           <button id="studywing-course-tab" data-christmas-ornament="baubles" class="menu-tab" data-tab="course" type="button" role="tab" aria-selected="true" aria-controls="studywing-course-panel">Corso</button>
           <button id="studywing-exams-tab" data-christmas-ornament="gift" class="menu-tab" data-tab="exams" type="button" role="tab" aria-selected="false" aria-controls="studywing-exams-panel" tabindex="-1">
@@ -3948,11 +4037,11 @@
         </nav>
         <button class="ux-operation-banner" data-role="active-operation-banner" type="button" hidden></button>
         <div class="body">
-          <section class="last-notification" data-role="last-notification" data-expanded="false" aria-label="Ultimo messaggio di PlumePilot" hidden>
+          <details class="last-notification" data-role="last-notification" data-expanded="false" aria-label="Ultimo messaggio di PlumePilot" hidden>
+            <summary class="last-notification-dismiss" data-action="dismiss-last-notification" aria-label="Elimina definitivamente l’ultimo messaggio" title="Elimina messaggio">×</summary>
             <div class="last-notification-heading"><span>Ultimo messaggio</span><time class="last-notification-time" data-role="last-notification-time"></time></div>
             <p class="last-notification-text" data-role="last-notification-text" tabindex="0" role="button" aria-label="Mostra o nascondi il messaggio completo"></p>
-            <button class="last-notification-dismiss" data-action="dismiss-last-notification" type="button" aria-label="Elimina definitivamente l’ultimo messaggio" title="Elimina messaggio">×</button>
-          </section>
+          </details>
           <div id="studywing-course-panel" class="menu-tab-panel" data-role="course-panel" role="tabpanel" aria-labelledby="studywing-course-tab">
             <div class="course-unavailable" data-role="course-unavailable" role="status" hidden>
               <strong>Apri un corso per usare questi strumenti</strong>
@@ -4216,6 +4305,8 @@
       body: shadow.querySelector(".body"),
       launcher: shadow.querySelector(".launcher"),
       panel: shadow.querySelector(".panel"),
+      recovery: shadow.querySelector('[data-role="context-recovery"]'),
+      recoverySummary: shadow.querySelector('[data-role="context-recovery"] > summary'),
       achievementFeedback: shadow.querySelector('[data-role="floating-achievement-feedback"]'),
       continuousFullscreenGroup: shadow.querySelector('[data-role="continuous-fullscreen-group"]'),
       notificationBadge: shadow.querySelector(".notification-badge"),
@@ -4453,6 +4544,10 @@
 
     applyFloatingMenuLayout();
 
+    for (const type of ["pointerdown", "click", "change", "input", "keydown"])
+      shadow.addEventListener(type, guardFloatingContext, true);
+    ui.recovery.addEventListener("toggle", placePanel);
+
     ui.launcher.addEventListener("click", (event) => {
       if (suppressLauncherClick) {
         event.preventDefault();
@@ -4485,11 +4580,7 @@
       event.preventDefault();
       toggleLastNotification();
     });
-    ui.dismissLastNotification.addEventListener("click", () => {
-      lastNotification = null;
-      ui.lastNotification.dataset.expanded = "false";
-      renderLastNotification();
-    });
+    ui.lastNotification.addEventListener("toggle", onLastNotificationToggle);
     const menuTabs = [
       ui.courseTab,
       ui.examsTab,
