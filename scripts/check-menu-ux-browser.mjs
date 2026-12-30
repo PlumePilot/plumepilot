@@ -14,6 +14,7 @@ await mkdir(output,{recursive:true});
 const manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));
 const base="https://plumepilot-fixture.test/";
 const exportProgressOnly = process.argv.includes('--export-progress-only');
+const floatingExportRecoveryOnly = process.argv.includes('--floating-export-recovery-only');
 const commissionYearOnly = process.argv.includes('--commission-year-only');
 const commissionObservationOnly = process.argv.includes('--commission-observation-only');
 const commissionIntervalOnly = process.argv.includes('--commission-interval-only');
@@ -32,7 +33,7 @@ async function pair(style='standard',size='medium',theme='light',platform='pegas
     autoplayStopAt70Enabled:false,autoplayStopAt70BypassedCourses:{},commissionCheckEnabled:false, ...initialPreferences};
   const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion});
   contexts.push(context);
-  if (exportProgressOnly || commissionYearOnly || commissionObservationOnly || commissionIntervalOnly) {
+  if (exportProgressOnly || floatingExportRecoveryOnly || commissionYearOnly || commissionObservationOnly || commissionIntervalOnly) {
     context.setDefaultTimeout(10000);
     await context.route(/^https?:\/\//, route => route.abort());
   }
@@ -1066,8 +1067,69 @@ async function checkCommissionInterval() {
   console.log('PASS: commission interval localization, synchronization and persistence in all three themes');
 }
 
+async function checkFloatingExportRecovery() {
+  for (const language of ['it', 'en']) {
+    const { floating, context, set } = await pair('standard', 'medium', 'light', 'pegaso', 'reduce', { plumePilotLanguage: language });
+    try {
+      const expected = language === 'it'
+        ? 'Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.'
+        : 'Could not start the operation. Reload the course page and try again.';
+      const footer = floating.locator('[data-role="status"]');
+      const banner = floating.locator('[data-role="active-operation-banner"]');
+      await floating.evaluate(() => {
+        const original = chrome.runtime.sendMessage.bind(chrome.runtime);
+        window.__exportAttempts = [];
+        chrome.runtime.sendMessage = (message, callback) => {
+          if (!['PEGASO_START_EXPORT', 'PEGASO_START_TEST_EXPORT', 'PEGASO_CANCEL_EXPORT'].includes(message.type))
+            return original(message, callback);
+          window.__exportAttempts.push(message.type);
+          if (window.__exportFailure === 'throw') throw new Error('Extension context invalidated.');
+          queueMicrotask(() => {
+            if (window.__exportFailure === 'lastError') {
+              chrome.runtime.lastError = { message: 'Extension context invalidated.' };
+              callback(undefined);
+              delete chrome.runtime.lastError;
+            } else callback(window.__exportFailure === 'accept' ? { accepted: true } : { accepted: false });
+          });
+        };
+      });
+      for (const kind of ['materials', 'tests']) {
+        const button = floating.locator(kind === 'materials' ? '[data-action="materials"]' : '[data-action="test-collection"]');
+        for (const failure of ['denied', 'throw', 'lastError']) {
+          await floating.evaluate(mode => { window.__exportFailure = mode; window.__exportAttempts = []; }, failure);
+          await button.click();
+          await footer.filter({ hasText: expected }).waitFor({ state: 'visible' });
+          assert.equal(await footer.getAttribute('data-error'), 'true');
+          assert.equal(await button.isEnabled(), true);
+          assert.equal(await banner.isVisible(), false);
+          assert.deepEqual(await floating.evaluate(() => window.__exportAttempts),
+            [kind === 'materials' ? 'PEGASO_START_EXPORT' : 'PEGASO_START_TEST_EXPORT']);
+        }
+        // A subsequent acknowledged start still works; a normal status signal
+        // changes the action to cancel and the next signal restores idle.
+        await floating.evaluate(() => { window.__exportFailure = 'accept'; window.__exportAttempts = []; });
+        await button.click();
+        await set({ pegasoActiveOperation: { id: 'recovery-fixture', kind, phase: 'collecting', message: 'Fixture collection' } });
+        await banner.filter({ hasText: 'Fixture collection' }).waitFor({ state: 'visible' });
+        assert.equal(await button.isEnabled(), true);
+        await floating.evaluate(() => { window.__exportFailure = 'throw'; });
+        await button.click();
+        await footer.filter({ hasText: expected }).waitFor({ state: 'visible' });
+        assert.equal(await banner.isVisible(), false);
+        assert.equal(await button.isEnabled(), true);
+        assert.deepEqual(await floating.evaluate(() => window.__exportAttempts),
+          [kind === 'materials' ? 'PEGASO_START_EXPORT' : 'PEGASO_START_TEST_EXPORT', 'PEGASO_CANCEL_EXPORT']);
+        await set({ pegasoActiveOperation: null });
+      }
+      console.log(`PASS: floating export recovery (${language}), both starts and invalidated cancellation`);
+    } finally { await context.close(); }
+  }
+  assert.deepEqual(errors, [], 'no runtime exceptions');
+}
+
 try {
-  if (commissionIntervalOnly) await checkCommissionInterval();
+  if (floatingExportRecoveryOnly) await checkFloatingExportRecovery();
+  else if (commissionIntervalOnly) await checkCommissionInterval();
   else if (commissionObservationOnly) await checkCommissionObservation();
   else if (commissionYearOnly) await checkCommissionYear();
   else if (exportProgressOnly) await checkExportProgress();

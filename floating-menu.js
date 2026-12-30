@@ -1002,15 +1002,23 @@
 
   function runtimeMessage(message) {
     return new Promise((resolve) => {
-      chrome.runtime.sendMessage(message.type.startsWith("PEGASO_")
-        ? { ...message, documentToken: globalThis[Symbol.for("studywing.bridge.instance")]?.operationDocument }
-        : message, (response) => {
-        resolve(
-          chrome.runtime.lastError
-            ? { accepted: false, reason: chrome.runtime.lastError.message }
-            : response,
-        );
-      });
+      const unavailable = () => resolve({ accepted: false, transportFailed: true });
+      try {
+        chrome.runtime.sendMessage(message.type.startsWith("PEGASO_")
+          ? { ...message, documentToken: globalThis[Symbol.for("studywing.bridge.instance")]?.operationDocument }
+          : message, (response) => {
+          try {
+            const error = chrome.runtime.lastError;
+            if (error) resolve({ accepted: false, reason: error.message, transportFailed: true });
+            else resolve(response);
+          } catch {
+            unavailable();
+          }
+        });
+      } catch {
+        // An update can invalidate the content script before sendMessage even runs.
+        unavailable();
+      }
     });
   }
 
@@ -2056,6 +2064,33 @@
     );
   }
 
+  async function requestExport(message, sprite = null) {
+    const response = await runtimeMessage(message);
+    if (response?.accepted) {
+      if (sprite) actionAnimations.play(sprite);
+      return;
+    }
+    if (response?.operation) {
+      // A real operation may already own the collection; preserve its busy state.
+      settings.pegasoActiveOperation = response.operation;
+      renderOperation();
+      return;
+    }
+    if (settings.pegasoActiveOperation) {
+      if (response && !response.transportFailed) {
+        // A denial does not prove that a collection stopped. Read its current status
+        // once, without retrying the export or modifying the background operation.
+        await refreshOperation();
+      } else {
+        // The old document cannot reach the runtime. Discard only its local view.
+        ++operationRefresh;
+        settings.pegasoActiveOperation = null;
+      }
+    }
+    renderOperation();
+    setFeedback(t`Impossibile avviare l’operazione. Ricarica la pagina del corso e riprova.`, true);
+  }
+
   async function toggleTestExport() {
     const sprite = ui.testCollectionSprite;
     const operation = settings.pegasoActiveOperation;
@@ -2063,55 +2098,28 @@
       operation?.kind === "tests" && operation.phase === "collecting";
     if (collecting) {
       setFeedback(t`Interruzione della raccolta dei test…`);
-      await runtimeMessage({
+      await requestExport({
         type: "PEGASO_CANCEL_EXPORT",
         operationId: operation.id,
       });
       return;
     }
     setFeedback(t`Avvio della raccolta dei test…`);
-    const response = await runtimeMessage({
+    await requestExport({
       type: "PEGASO_START_TEST_EXPORT",
       requestSource: "floating-menu",
-    });
-    if (!response?.accepted) {
-      if (response?.operation) {
-        settings.pegasoActiveOperation = response.operation;
-        renderOperation();
-      } else {
-        setFeedback(
-          response?.reason || t`Impossibile avviare la raccolta dei test.`,
-          true,
-        );
-      }
-    } else {
-      actionAnimations.play(sprite);
-    }
+    }, sprite);
   }
 
   async function startMaterialsExport() {
     const sprite = ui.materialsSprite;
     setFeedback(t`Avvio della raccolta delle dispense…`);
     ui.materials.disabled = true;
-    const response = await runtimeMessage({
+    await requestExport({
       type: "PEGASO_START_EXPORT",
       format: "materials",
       requestSource: "floating-menu",
-    });
-    if (!response?.accepted) {
-      if (response?.operation) {
-        settings.pegasoActiveOperation = response.operation;
-        renderOperation();
-      } else {
-        renderOperation();
-        setFeedback(
-          response?.reason || t`Impossibile avviare l’operazione.`,
-          true,
-        );
-      }
-    } else {
-      actionAnimations.play(sprite);
-    }
+    }, sprite);
   }
 
   async function toggleMaterialsExport() {
@@ -2121,21 +2129,10 @@
       return;
     }
     setFeedback(t`Interruzione della raccolta delle dispense…`);
-    const response = await runtimeMessage({
+    await requestExport({
       type: "PEGASO_CANCEL_EXPORT",
       operationId: operation.id,
     });
-    if (!response?.accepted) {
-      if (response?.operation) {
-        settings.pegasoActiveOperation = response.operation;
-        renderOperation();
-      } else {
-        setFeedback(
-          response?.reason || t`Impossibile interrompere la raccolta.`,
-          true,
-        );
-      }
-    }
   }
 
   function writeSetting(key, value) {
